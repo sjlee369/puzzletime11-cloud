@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+.wrangler/
+.dev.vars*
+.env*
+credentials*.json
+client_secret*.json
+token*.json
+youtube-oauth*.json
+build/
+*.wav
+*.mp4

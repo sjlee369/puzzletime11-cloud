@@ -1,0 +1,319 @@
+"""Prepare an approved Shorts artifact and publish it through YouTube's API."""
+
+import argparse
+from contextlib import nullcontext
+from datetime import datetime, time, timedelta, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+KST = timezone(timedelta(hours=9), "KST")
+ROOT = Path(__file__).resolve().parent
+BUILD = ROOT / "build"
+TARGET_CHANNEL = "UCXlCv5U9bn5wVJ6VoHJ_fvA"
+LOG_BRANCH = "publish-log"
+
+
+def dates():
+    now = datetime.now(KST)
+    return now, datetime.combine(now.date(), time(20), KST)
+
+
+def json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def discord(content, buttons=None, attachment=None):
+    import requests
+
+    channel = os.environ["DISCORD_CHANNEL_ID"]
+    payload = {"content": content, "allowed_mentions": {"parse": []}}
+    if buttons:
+        payload["components"] = [{"type": 1, "components": buttons}]
+    kwargs = {"json": payload}
+    with attachment.open("rb") if attachment else nullcontext() as stream:
+        if stream:
+            kwargs = {
+                "data": {"payload_json": json_bytes(payload).decode()},
+                "files": {"files[0]": (attachment.name, stream, "video/mp4")},
+            }
+        response = requests.post(
+            f"https://discord.com/api/v10/channels/{channel}/messages",
+            headers={"Authorization": "Bot " + os.environ["DISCORD_BOT_TOKEN"]},
+            timeout=40,
+            **kwargs,
+        )
+    if not response.ok:
+        raise RuntimeError(f"Discord message failed with HTTP {response.status_code}.")
+
+
+def prepare():
+    from imageio_ffmpeg import get_ffmpeg_exe
+    from render_short import episode, render
+
+    now, publish_at = dates()
+    if now >= publish_at - timedelta(minutes=3):
+        raise RuntimeError("Today's review deadline has passed.")
+    BUILD.mkdir(exist_ok=True)
+    plan = episode(now.date())
+    music = ROOT / "assets" / "jazz-in-paris.mp3"
+    if not music.is_file():
+        if os.environ.get("ALLOW_NO_MUSIC") != "1":
+            raise RuntimeError("Add the official Jazz In Paris MP3 under assets/, or opt in to voice-only videos.")
+        music = None
+    video = render(plan, BUILD, music)
+    manifest = {
+        "day": now.date().isoformat(),
+        "run": os.environ["GITHUB_RUN_ID"],
+        "publish_at": publish_at.isoformat(),
+        "titles": plan["title_candidates"],
+        "description": plan["description"],
+        "comment": plan["youtube_comment"],
+        "video_sha256": file_hash(video),
+        "music": "Jazz In Paris" if music else None,
+    }
+    (BUILD / "review.json").write_bytes(json_bytes(manifest))
+    preview = BUILD / "discord-preview.mp4"
+    subprocess.run([
+        get_ffmpeg_exe(), "-v", "error", "-i", str(video), "-vf", "scale=540:960",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-maxrate", "1800k",
+        "-bufsize", "3600k", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+        "-y", str(preview),
+    ], check=True)
+    if preview.stat().st_size > 8 * 1024 * 1024:
+        raise RuntimeError("Discord preview exceeds the attachment limit configured by this workflow.")
+
+
+def notify():
+    raw = (BUILD / "review.json").read_bytes()
+    review = json.loads(raw)
+    now, publish_at = dates()
+    if review["day"] != now.date().isoformat() or now >= publish_at - timedelta(minutes=3):
+        raise RuntimeError("The approval window has closed.")
+    key = f'{review["day"]}:{review["run"]}:{hashlib.sha256(raw).hexdigest()[:24]}'
+    repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
+    discord(
+        f'**{review["titles"][0]}**\n{review["day"]} 시안 · 한국 시간 19:57까지 승인 · 20:00 공개 예정'
+        + ("\n음악 없이 나레이션만 들어간 시안입니다." if not review["music"] else ""),
+        [
+            {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": "approve:" + key},
+            {"type": 2, "style": 5, "label": "GitHub 원본", "url": f'{repo_url}/actions/runs/{review["run"]}'},
+        ],
+        BUILD / "discord-preview.mp4",
+    )
+
+
+def approval():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["client_payload"]
+    patterns = {
+        "day": r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "run": r"[0-9]{1,20}",
+        "fingerprint": r"[a-f0-9]{24}", "actor": r"[0-9]{16,22}", "interaction": r"[0-9]{16,22}",
+    }
+    keys = tuple(patterns)
+    if any(not isinstance(event.get(key), str) or not re.fullmatch(patterns[key], event[key]) for key in keys):
+        raise RuntimeError("Malformed approval.")
+    canonical = "|".join(event[key] for key in keys).encode()
+    expected = hmac.new(os.environ["APPROVAL_SIGNING_KEY"].encode(), canonical, "sha256").hexdigest()
+    proof = event.get("proof")
+    if not isinstance(proof, str) or not re.fullmatch(r"[a-f0-9]{64}", proof) or not hmac.compare_digest(expected, proof):
+        raise RuntimeError("Approval signature validation failed.")
+    if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
+        raise RuntimeError("Unexpected Discord approver.")
+    now, publish_at = dates()
+    if event["day"] != now.date().isoformat() or now >= publish_at - timedelta(minutes=3):
+        raise RuntimeError("Today's approval deadline has passed.")
+    return event, publish_at
+
+
+def youtube():
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    info = json.loads(os.environ["YOUTUBE_OAUTH_JSON"])
+    credentials = Credentials.from_authorized_user_info(info)
+    credentials.refresh(Request())
+    service = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+    channels = service.channels().list(part="id", mine=True).execute().get("items", [])
+    if not any(item["id"] == TARGET_CHANNEL for item in channels):
+        raise RuntimeError("YouTube OAuth must belong to the 퍼즐잠깐 channel.")
+    return service
+
+
+def verify_youtube():
+    youtube()
+    print(f"Verified YouTube channel {TARGET_CHANNEL}.")
+
+
+def github(method, endpoint, **kwargs):
+    import requests
+
+    repo = os.environ["GITHUB_REPOSITORY"]
+    response = requests.request(
+        method, f"https://api.github.com/repos/{repo}/{endpoint}",
+        headers={
+            "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }, timeout=20, **kwargs,
+    )
+    return response
+
+
+def read_log(day):
+    import base64
+
+    response = github("GET", f"contents/publication-log/{day}.json", params={"ref": LOG_BRANCH})
+    if response.status_code == 404:
+        return None, None
+    response.raise_for_status()
+    data = response.json()
+    return json.loads(base64.b64decode(data["content"])), data["sha"]
+
+
+def write_log(day, data, sha=None):
+    import base64
+
+    payload = {
+        "message": f"Record {day} publication: {data['state']}",
+        "content": base64.b64encode(json_bytes(data)).decode(),
+        "branch": LOG_BRANCH,
+    }
+    if sha:
+        payload["sha"] = sha
+    response = github("PUT", f"contents/publication-log/{day}.json", json=payload)
+    response.raise_for_status()
+    return response.json()["content"]["sha"]
+
+
+def init_log():
+    response = github("GET", f"git/ref/heads/{LOG_BRANCH}")
+    if response.status_code == 404:
+        response = github("POST", "git/refs", json={
+            "ref": f"refs/heads/{LOG_BRANCH}", "sha": os.environ["GITHUB_SHA"],
+        })
+    response.raise_for_status()
+
+
+def publish():
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
+    event, publish_at = approval()
+    raw = (BUILD / "review.json").read_bytes()
+    review = json.loads(raw)
+    video = BUILD / "review.mp4"
+    if (review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]) != (
+        event["day"], event["run"], event["fingerprint"],
+    ) or file_hash(video) != review["video_sha256"] or review["publish_at"] != publish_at.isoformat():
+        raise RuntimeError("The video or metadata does not match the approved preview.")
+
+    day = review["day"]
+    service = youtube()
+    init_log()
+    existing, _ = read_log(day)
+    if existing:
+        print(f"Publication already recorded for this day ({existing['state']}).")
+        return
+    if datetime.now(KST) >= publish_at - timedelta(minutes=3):
+        raise RuntimeError("Upload did not start before the deadline.")
+    log = {"state": "uploading", "run": review["run"], "comment": review["comment"]}
+    sha = write_log(day, log)
+
+    scheduled = publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    for index, title in enumerate(review["titles"]):
+        if datetime.now(KST) >= publish_at - timedelta(minutes=2):
+            raise RuntimeError("Upload window closed before sending the file.")
+        request = service.videos().insert(part="snippet,status", body={
+            "snippet": {"title": title, "description": review["description"], "categoryId": "24"},
+            "status": {"privacyStatus": "private", "publishAt": scheduled,
+                       "selfDeclaredMadeForKids": False},
+        }, media_body=MediaFileUpload(str(video), mimetype="video/mp4", chunksize=5 * 2**20, resumable=True))
+        try:
+            result = None
+            while result is None:
+                _, result = request.next_chunk(num_retries=2)
+        except HttpError as error:
+            reasons = json.loads(error.content).get("error", {}).get("errors", [])
+            rejected_title = any(item.get("reason") == "invalidTitle" for item in reasons)
+            if error.resp.status == 400 and rejected_title and index + 1 < len(review["titles"]):
+                continue
+            raise RuntimeError(f"YouTube upload failed with HTTP {error.resp.status}. Check Studio before retrying.") from None
+        break
+    video_id = result["id"]
+    status = result.get("status", {})
+    returned = status.get("publishAt")
+    confirmed = status.get("privacyStatus") == "private" and returned and datetime.fromisoformat(returned) == publish_at
+    log.update(state="scheduled" if confirmed else "schedule_unconfirmed", video_id=video_id, title=title)
+    write_log(day, log, sha)
+    print(f"YouTube video ID: {video_id}")
+    link = f"https://www.youtube.com/shorts/{video_id}"
+    discord(f"20:00 YouTube 예약 확인 · {title}\n{link}" if confirmed else
+            f"YouTube 업로드 완료 · 공개 예약 확인 필요\n{link}")
+    if not confirmed:
+        raise RuntimeError("YouTube returned a video but did not confirm the requested schedule.")
+
+
+def follow_up():
+    now, publish_at = dates()
+    if now < publish_at:
+        print("The scheduled public time has not arrived.")
+        return
+    day = now.date().isoformat()
+    log, sha = read_log(day)
+    if not log or log["state"] not in {"scheduled", "schedule_unconfirmed"}:
+        if log and log["state"] == "uploading":
+            raise RuntimeError("An upload attempt has no recorded outcome. Check YouTube Studio.")
+        print("No pending public video for this day.")
+        return
+    service = youtube()
+    video_id = log["video_id"]
+    info = service.videos().list(part="status", id=video_id).execute()["items"]
+    if not info or info[0]["status"]["privacyStatus"] != "public":
+        raise RuntimeError("Video is not public yet. The next follow-up can check again.")
+    page_token = None
+    while True:
+        page = service.commentThreads().list(
+            part="snippet", videoId=video_id, textFormat="plainText", maxResults=100, pageToken=page_token,
+        ).execute()
+        existing = next((item["snippet"]["topLevelComment"] for item in page.get("items", [])
+                         if item["snippet"]["topLevelComment"]["snippet"].get("authorChannelId", {}).get("value") == TARGET_CHANNEL
+                         and item["snippet"]["topLevelComment"]["snippet"]["textDisplay"] == log["comment"]), None)
+        page_token = page.get("nextPageToken")
+        if existing or not page_token:
+            break
+    if not existing:
+        thread = service.commentThreads().insert(part="snippet", body={"snippet": {
+            "channelId": TARGET_CHANNEL, "videoId": video_id,
+            "topLevelComment": {"snippet": {"textOriginal": log["comment"]}},
+        }}).execute()
+        existing = thread["snippet"]["topLevelComment"]
+    log.update(state="commented", comment_id=existing["id"])
+    write_log(day, log, sha)
+    discord(f'YouTube 공개 및 댓글 확인 · {log["title"]}\nhttps://www.youtube.com/shorts/{video_id}')
+
+
+if __name__ == "__main__":
+    operations = {"prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
+                  "follow-up": follow_up, "verify-youtube": verify_youtube}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=operations)
+    try:
+        operations[parser.parse_args().operation]()
+    except Exception as error:
+        # Third-party API errors can include request details. Keep credentials out of CI logs.
+        if isinstance(error, RuntimeError):
+            print(error, file=sys.stderr)
+        else:
+            print(f"Pipeline failed ({type(error).__name__}). Check the service configuration.", file=sys.stderr)
+        sys.exit(1)

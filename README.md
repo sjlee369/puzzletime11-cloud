@@ -1,2 +1,71 @@
-# puzzletime11-cloud
-퍼즐잠깐 YouTube 쇼츠 제작과 디스코드 시안 승인
+# 퍼즐잠깐 · 디스코드 시안 승인과 YouTube 게시
+
+GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 쇼츠를 제작합니다. 한국 시간 오후 7시쯤 디스코드에 MP4 시안을 보냅니다. 오후 7시 57분 전까지 지정된 계정이 시안의 **이 영상 승인**을 누르면, 같은 원본 파일을 YouTube에 올리고 오후 8시 공개를 예약합니다. 당일 승인 기록이 없으면 영상이 게시되지 않습니다. 공개가 확인되면 채널 계정으로 요청하신 첫 댓글을 남깁니다.
+
+> GitHub Actions와 Cloudflare Workers에서 실행하므로 연결을 끝낸 뒤에는 PC를 꺼도 됩니다. GitHub 예약 실행과 YouTube 처리 시간에 따라 시안이나 공개가 지연될 수 있으니 가능하면 오후 7시 50분까지 승인해 주세요.
+
+## 1. GitHub 비공개 저장소
+
+새 비공개 저장소에 이 폴더의 **내용 전체**를 기본 브랜치에 올립니다. `.github/workflows`도 포함해야 합니다. 저장소의 **Settings → Secrets and variables → Actions**에 다음 값을 추가합니다.
+
+| 구분 | 이름 | 값 |
+| --- | --- | --- |
+| Secret | `GEMINI_API_KEY` | Google AI Studio에서 발급한 Gemini API 키 |
+| Secret | `DISCORD_BOT_TOKEN` | Discord Developer Portal의 봇 토큰 |
+| Secret | `APPROVAL_SIGNING_KEY` | 비밀번호 관리자에서 만든 32바이트 이상 무작위 문자열. Cloudflare에도 같은 값을 등록 |
+| Secret | `YOUTUBE_OAUTH_JSON` | 아래 YouTube 연결 절차에서 생성한 JSON 전체 |
+| Variable | `DISCORD_CHANNEL_ID` | 시안을 받을 디스코드 채널의 숫자 ID |
+| Variable | `DISCORD_APPROVER_ID` | 시안을 승인할 본인의 디스코드 숫자 사용자 ID |
+| Variable | `PUZZLEJAM_SCHEDULE_ENABLED` | 연결과 수동 시안을 확인한 뒤 `1`로 설정 |
+| Variable | `PUZZLEJAM_ALLOW_NO_MUSIC` | BGM 파일 없이 나레이션만 사용하려는 경우에만 `1` |
+
+토큰과 OAuth JSON은 각 서비스의 Secrets 항목에 입력하세요. 저장소 파일이나 채팅 메시지에 넣으면 안 됩니다. `publish-log` 브랜치는 첫 게시 때 자동으로 생성됩니다. Actions 권한 정책에서 해당 워크플로의 `contents: write` 사용을 허용해야 합니다.
+
+## 2. 디스코드 버튼 연결
+
+1. [Discord Developer Portal](https://discord.com/developers/applications)에서 전용 앱을 만듭니다. **General Information**에서 Application ID와 Public Key를 확인합니다. **Bot**에서 토큰을 발급합니다. **Installation**에서 Guild Install을 사용하고 `bot` 스코프로 승인 채널이 있는 서버에 설치합니다. 봇에 해당 채널의 View Channel, Send Messages, Attach Files 권한을 부여합니다. 디스코드의 개발자 모드에서 채널 ID와 본인 사용자 ID를 복사할 수 있습니다.
+2. GitHub의 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**에서 이 비공개 저장소만 선택하고 **Contents: Read and write** 권한으로 토큰을 만듭니다. 이 토큰은 다음 단계의 Worker에만 등록합니다.
+3. Cloudflare에서 Worker를 배포합니다. 명령줄을 쓰는 경우 이 폴더에서 아래 명령을 실행합니다. Cloudflare 대시보드에서 Worker를 만든 뒤 `discord/worker.mjs` 내용을 배포해도 됩니다.
+
+   ```shell
+   cd discord
+   npx wrangler login
+   npx wrangler deploy
+   ```
+
+4. Worker의 **Settings → Variables and Secrets**에 아래 값을 등록합니다. Worker를 다시 배포할 때 대시보드 설정을 유지하려면 `npx wrangler deploy --keep-vars`를 사용합니다.
+
+   | 구분 | 값 |
+   | --- | --- |
+   | Secret | `GITHUB_DISPATCH_TOKEN`, `APPROVAL_SIGNING_KEY` |
+   | Variable | `GITHUB_REPOSITORY` (`계정명/저장소명`), `DISCORD_PUBLIC_KEY`, `DISCORD_APPLICATION_ID`, `DISCORD_CHANNEL_ID`, `DISCORD_APPROVER_ID` |
+
+5. Discord Developer Portal의 **General Information → Interactions Endpoint URL**에 `https://<Worker 주소>/interactions`를 등록합니다. 저장 시 디스코드가 서명된 확인 요청을 보내 Worker 연결을 검사합니다. 봇은 GitHub에서 시안을 보내고 Worker는 승인 버튼을 받습니다.
+
+## 3. YouTube와 Gemini 연결
+
+1. Google Cloud 프로젝트에서 **YouTube Data API v3**를 활성화하고 OAuth 동의 화면과 **Desktop app** 유형의 OAuth 클라이언트를 만든 다음 클라이언트 JSON을 내려받습니다. 동의 화면이 External/Testing이면 허용된 테스트 사용자로 로그인할 수 있지만 refresh token은 보통 7일 후 만료됩니다. 상시 실행을 위해 Google Cloud의 게시 및 인증 요건을 확인하세요.
+2. 아래 명령은 처음 한 번 PC에서 실행합니다. 브라우저가 열리면 퍼즐잠깐 채널을 소유한 Google 계정으로 로그인하고 퍼즐잠깐 브랜드 채널을 선택합니다. 스크립트는 채널 ID를 확인한 뒤 `youtube-oauth.json`을 만듭니다. 해당 파일의 내용은 GitHub `YOUTUBE_OAUTH_JSON`에 저장하고 로컬 사본은 안전한 장소에 보관하세요.
+
+   ```shell
+   python -m pip install -r requirements.txt
+   python youtube_login.py /path/to/downloaded-client.json
+   ```
+
+3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify YouTube connection**을 수동 실행해 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
+4. YouTube Studio 오디오 보관함에서 내려받은 **Jazz In Paris**의 사용 조건을 확인하고 `assets/jazz-in-paris.mp3`에 넣습니다. 렌더러가 기존과 같이 약 18% 레벨에서 나레이션에 맞춰 믹싱합니다. 음원 파일을 넣기 전에는 위 변수로 나레이션만 쓰도록 명시적으로 선택할 수 있습니다.
+
+## 4. 시안 확인과 매일 실행
+
+1. 한국 시간 19:57 전에 Actions의 **Prepare and send Shorts preview → Run workflow**로 수동 시안을 보냅니다. 디스코드에서 첨부 MP4, 제목, 날짜를 확인합니다. 승인 버튼을 누르면 그날의 실제 YouTube 예약을 시도합니다.
+2. Actions의 **Publish approved Shorts**와 디스코드의 예약 확인 메시지에서 결과를 확인합니다. 성공한 날에는 오후 8시 이후 댓글 확인이 자동으로 실행됩니다. 필요하면 **Check YouTube publication and add comment**를 당일 오후 8시 이후 수동으로 실행할 수 있습니다.
+3. 매일 실행하려면 `PUZZLEJAM_SCHEDULE_ENABLED=1`을 설정합니다. 수동 시안을 여러 번 보내도 같은 날 영상은 한 건만 업로드합니다. 승인 이후 연결이 끊겨 게시 기록이 `uploading`에서 멈추면 YouTube Studio에서 해당 날짜 영상을 확인합니다. 상태가 불확실한 동안 중복 업로드는 막힙니다.
+
+이 저장소는 YouTube 쇼츠용입니다. Instagram 게시와 댓글은 별도 Meta 계정 연결이 필요합니다.
+
+## 공식 문서
+
+- [GitHub Actions 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) · [저장소 dispatch API](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)
+- [Discord 상호작용 수신 및 응답](https://docs.discord.com/developers/interactions/receiving-and-responding) · [Cloudflare Worker 환경 변수](https://developers.cloudflare.com/workers/configuration/environment-variables/)
+- [YouTube 업로드 API](https://developers.google.com/youtube/v3/docs/videos/insert) · [공개 예약 상태](https://developers.google.com/youtube/v3/docs/videos#status.publishAt) · [댓글 게시 API](https://developers.google.com/youtube/v3/docs/commentThreads/insert)
+- [Google OAuth 토큰 만료](https://developers.google.com/identity/protocols/oauth2#expiration) · [Gemini 음성 생성](https://ai.google.dev/gemini-api/docs/speech-generation)
