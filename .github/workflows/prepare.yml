@@ -1,0 +1,48 @@
+name: Prepare and send Shorts preview
+
+on:
+  schedule:
+    - cron: '53 9 * * *' # 18:53 KST to leave time for rendering before 19:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: puzzlejam-prepare
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' || vars.PUZZLEJAM_SCHEDULE_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-nanum
+          python -m pip install -r requirements.txt
+      - run: python pipeline.py prepare
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ALLOW_NO_MUSIC: ${{ vars.PUZZLEJAM_ALLOW_NO_MUSIC }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puzzlejam-review
+          path: |
+            build/review.mp4
+            build/review.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - if: github.event_name == 'schedule'
+        run: python -c 'import datetime as d, time; now=d.datetime.now(d.timezone.utc); target=now.replace(hour=10,minute=0,second=0,microsecond=0); time.sleep(min(450,max(0,(target-now).total_seconds())))'
+      - run: python pipeline.py notify
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
