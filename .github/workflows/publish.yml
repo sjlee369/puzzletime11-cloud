@@ -41,3 +41,10 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+      - if: always() && hashFiles('build/publication-state.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: puzzlejam-publication-state
+          path: build/publication-state.json
+          if-no-files-found: error
+          retention-days: 1
