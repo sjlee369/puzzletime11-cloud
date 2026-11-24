@@ -44,18 +44,20 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
 
 ## 3. YouTube와 Gemini 연결
 
-1. Google Cloud 프로젝트에서 **YouTube Data API v3**를 활성화하고 OAuth 동의 화면과 **Desktop app** 유형의 OAuth 클라이언트를 만든 다음 클라이언트 JSON을 내려받습니다. 동의 화면이 External/Testing이면 허용된 테스트 사용자로 로그인할 수 있지만 refresh token은 보통 7일 후 만료됩니다. 상시 실행을 위해 Google Cloud의 게시 및 인증 요건을 확인하세요.
-2. 아래 명령은 처음 한 번 PC에서 실행합니다. 브라우저가 열리면 퍼즐잠깐 채널을 소유한 Google 계정으로 로그인하고 퍼즐잠깐 브랜드 채널을 선택합니다. 스크립트는 채널 ID를 확인한 뒤 `youtube-oauth.json`을 만듭니다. 해당 파일의 내용은 GitHub `YOUTUBE_OAUTH_JSON`에 저장하고 로컬 사본은 안전한 장소에 보관하세요.
+1. Google Cloud 프로젝트에서 **YouTube Data API v3**를 활성화하고 OAuth 동의 화면과 **Desktop app** 유형의 OAuth 클라이언트를 만든 다음 클라이언트 JSON을 내려받습니다. YouTube 브랜드 채널을 고를 때 개인 모드 클라이언트에서 `client_user_mismatch`가 발생하면 외부 유형의 앱을 사용합니다. 외부 앱이 테스트 모드이면 YouTube 권한의 refresh token이 7일 후 만료되므로 장기 연결에는 Google의 프로덕션 게시 및 인증 요건을 확인하세요.
+2. 아래 명령은 처음 한 번 PC에서 실행합니다. 브라우저가 열리면 퍼즐잠깐 채널을 소유한 Google 계정으로 로그인하고 퍼즐잠깐 브랜드 채널을 선택합니다. 계정 선택 화면에는 이 채널의 예전 이름인 **프로플레이어 스토리**가 표시될 수 있습니다. 스크립트는 채널 ID를 확인한 뒤 `youtube-oauth.json`을 만듭니다. 해당 파일의 내용은 GitHub `YOUTUBE_OAUTH_JSON`에 저장하고 로컬 사본은 안전한 장소에 보관하세요.
 
    ```shell
    python -m pip install -r requirements.txt
    python youtube_login.py /path/to/downloaded-client.json
    ```
 
-3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify YouTube connection**을 수동 실행해 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
+3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify Puzzlejam connections**에서 `youtube`를 선택하면 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
 4. YouTube Studio 오디오 보관함에서 내려받은 **Jazz In Paris**의 사용 조건을 확인하고 `assets/jazz-in-paris.mp3`에 넣습니다. 렌더러가 기존과 같이 약 18% 레벨에서 나레이션에 맞춰 믹싱합니다. 음원 파일을 넣기 전에는 위 변수로 나레이션만 쓰도록 명시적으로 선택할 수 있습니다.
 
 ## 4. 시안 확인과 매일 실행
+
+**Verify Puzzlejam connections**에서 `discord`를 선택하면 시안 채널에 **연결 확인** 버튼을 보냅니다. 당일 해당 버튼을 누르면 Discord, Cloudflare, GitHub 순서로 검증한 뒤 그 채널에 결과를 알립니다. 이 작업에는 YouTube 인증과 배경음이 필요하지 않습니다.
 
 1. 한국 시간 19:57 전에 Actions의 **Prepare and send Shorts preview → Run workflow**로 수동 시안을 보냅니다. 디스코드에서 첨부 MP4, 제목, 날짜를 확인합니다. 승인 버튼을 누르면 그날의 실제 YouTube 예약을 시도합니다.
 2. Actions의 **Publish approved Shorts**와 디스코드의 예약 확인 메시지에서 결과를 확인합니다. 성공한 날에는 오후 8시 이후 댓글 확인이 자동으로 실행됩니다. 필요하면 **Check YouTube publication and add comment**를 당일 오후 8시 이후 수동으로 실행할 수 있습니다.

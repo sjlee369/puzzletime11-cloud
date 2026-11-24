@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 
@@ -113,8 +114,21 @@ def notify():
     )
 
 
-def approval():
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["client_payload"]
+def send_approval_check():
+    now, _ = dates()
+    nonce = secrets.token_hex(12)
+    key = f"check:{now.date().isoformat()}:{os.environ['GITHUB_RUN_ID']}:{nonce}"
+    discord("퍼즐잠깐 자동화 연결 테스트입니다. 아래 버튼으로 Discord에서 GitHub까지 확인합니다. 영상 업로드는 실행되지 않습니다.", [
+        {"type": 2, "style": 1, "label": "연결 확인", "custom_id": key},
+    ])
+
+
+def approval(*, check=False):
+    document = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    kind = "puzzlejam-approval-check" if check else "puzzlejam-approved"
+    if document.get("action") != kind:
+        raise RuntimeError("Unexpected GitHub approval event type.")
+    event = document["client_payload"]
     patterns = {
         "day": r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "run": r"[0-9]{1,20}",
         "fingerprint": r"[a-f0-9]{24}", "actor": r"[0-9]{16,22}", "interaction": r"[0-9]{16,22}",
@@ -122,7 +136,10 @@ def approval():
     keys = tuple(patterns)
     if any(not isinstance(event.get(key), str) or not re.fullmatch(patterns[key], event[key]) for key in keys):
         raise RuntimeError("Malformed approval.")
-    canonical = "|".join(event[key] for key in keys).encode()
+    fields = [event[key] for key in keys]
+    if check:
+        fields.insert(0, "check")
+    canonical = "|".join(fields).encode()
     expected = hmac.new(os.environ["APPROVAL_SIGNING_KEY"].encode(), canonical, "sha256").hexdigest()
     proof = event.get("proof")
     if not isinstance(proof, str) or not re.fullmatch(r"[a-f0-9]{64}", proof) or not hmac.compare_digest(expected, proof):
@@ -130,20 +147,30 @@ def approval():
     if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
         raise RuntimeError("Unexpected Discord approver.")
     now, publish_at = dates()
-    if event["day"] != now.date().isoformat() or now >= publish_at - timedelta(minutes=3):
+    if event["day"] != now.date().isoformat() or (not check and now >= publish_at - timedelta(minutes=3)):
         raise RuntimeError("Today's approval deadline has passed.")
     return event, publish_at
+
+
+def confirm_approval_check():
+    approval(check=True)
+    discord("디스코드 → Cloudflare → GitHub 연결 확인 완료. 이 테스트는 YouTube에 영상을 올리지 않았습니다.")
 
 
 def youtube():
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
+    from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
+    from httplib2 import Http
 
-    info = json.loads(os.environ["YOUTUBE_OAUTH_JSON"])
+    raw = os.environ.get("YOUTUBE_OAUTH_JSON")
+    if not raw:
+        raise RuntimeError("Add the 퍼즐잠깐 channel OAuth credentials as YOUTUBE_OAUTH_JSON in GitHub Actions secrets.")
+    info = json.loads(raw)
     credentials = Credentials.from_authorized_user_info(info)
     credentials.refresh(Request())
-    service = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+    service = build("youtube", "v3", http=AuthorizedHttp(credentials, http=Http(timeout=25)), cache_discovery=False)
     channels = service.channels().list(part="id", mine=True).execute().get("items", [])
     if not any(item["id"] == TARGET_CHANNEL for item in channels):
         raise RuntimeError("YouTube OAuth must belong to the 퍼즐잠깐 channel.")
@@ -206,9 +233,6 @@ def init_log():
 
 
 def publish():
-    from googleapiclient.errors import HttpError
-    from googleapiclient.http import MediaFileUpload
-
     event, publish_at = approval()
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
@@ -221,23 +245,62 @@ def publish():
     day = review["day"]
     service = youtube()
     init_log()
-    existing, _ = read_log(day)
-    if existing:
-        print(f"Publication already recorded for this day ({existing['state']}).")
+    full_hash = hashlib.sha256(raw).hexdigest()
+    log, sha = read_log(day)
+    if not log:
+        log = {"state": "uploading", "run": review["run"], "comment": review["comment"], "review_sha256": full_hash}
+        if datetime.now(KST) >= publish_at - timedelta(minutes=3):
+            raise RuntimeError("Upload did not start before the deadline.")
+        sha = write_log(day, log)
+        video_id, title = upload_private(service, video, review, publish_at)
+        log.update(state="uploaded_private", video_id=video_id, title=title)
+        sha = write_log(day, log, sha)
+    elif log.get("review_sha256") != full_hash or log["state"] not in {"uploaded_private", "schedule_unconfirmed"}:
+        print(f"An upload is already recorded for this day ({log['state']}).")
         return
-    if datetime.now(KST) >= publish_at - timedelta(minutes=3):
-        raise RuntimeError("Upload did not start before the deadline.")
-    log = {"state": "uploading", "run": review["run"], "comment": review["comment"]}
-    sha = write_log(day, log)
 
-    scheduled = publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    video_id, title = log["video_id"], log["title"]
+    link = f"https://www.youtube.com/shorts/{video_id}"
+    status = service.videos().list(part="status", id=video_id).execute().get("items", [])
+    if not status:
+        raise RuntimeError("YouTube could not locate the previously uploaded private video.")
+    status = status[0]["status"]
+    if not schedule_matches(status, publish_at):
+        if status.get("privacyStatus") != "private":
+            raise RuntimeError("Only the private, approved upload can be scheduled.")
+        if datetime.now(KST) >= publish_at - timedelta(minutes=1):
+            discord(f"20:00 공개 예약 마감으로 비공개 상태를 유지했어요. · {title}\n{link}")
+            raise RuntimeError("Too late to schedule safely; the video remains private.")
+        scheduled = publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        status = service.videos().update(part="status", body={"id": video_id, "status": {
+            "privacyStatus": "private", "publishAt": scheduled, "selfDeclaredMadeForKids": False,
+        }}).execute().get("status", {})
+
+    confirmed = schedule_matches(status, publish_at)
+    log["state"] = "scheduled" if confirmed else "schedule_unconfirmed"
+    write_log(day, log, sha)
+    print(f"YouTube video ID: {video_id}")
+    discord(f"20:00 YouTube 예약 확인 · {title}\n{link}" if confirmed else
+            f"YouTube 업로드 완료 · 공개 예약 확인 필요\n{link}")
+    if not confirmed:
+        raise RuntimeError("YouTube returned a video but did not confirm the requested schedule.")
+
+
+def schedule_matches(status, publish_at):
+    returned = status.get("publishAt")
+    return bool(status.get("privacyStatus") == "private" and returned and datetime.fromisoformat(returned) == publish_at)
+
+
+def upload_private(service, video, review, publish_at):
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
     for index, title in enumerate(review["titles"]):
         if datetime.now(KST) >= publish_at - timedelta(minutes=2):
             raise RuntimeError("Upload window closed before sending the file.")
         request = service.videos().insert(part="snippet,status", body={
             "snippet": {"title": title, "description": review["description"], "categoryId": "24"},
-            "status": {"privacyStatus": "private", "publishAt": scheduled,
-                       "selfDeclaredMadeForKids": False},
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
         }, media_body=MediaFileUpload(str(video), mimetype="video/mp4", chunksize=5 * 2**20, resumable=True))
         try:
             result = None
@@ -249,19 +312,8 @@ def publish():
             if error.resp.status == 400 and rejected_title and index + 1 < len(review["titles"]):
                 continue
             raise RuntimeError(f"YouTube upload failed with HTTP {error.resp.status}. Check Studio before retrying.") from None
-        break
-    video_id = result["id"]
-    status = result.get("status", {})
-    returned = status.get("publishAt")
-    confirmed = status.get("privacyStatus") == "private" and returned and datetime.fromisoformat(returned) == publish_at
-    log.update(state="scheduled" if confirmed else "schedule_unconfirmed", video_id=video_id, title=title)
-    write_log(day, log, sha)
-    print(f"YouTube video ID: {video_id}")
-    link = f"https://www.youtube.com/shorts/{video_id}"
-    discord(f"20:00 YouTube 예약 확인 · {title}\n{link}" if confirmed else
-            f"YouTube 업로드 완료 · 공개 예약 확인 필요\n{link}")
-    if not confirmed:
-        raise RuntimeError("YouTube returned a video but did not confirm the requested schedule.")
+        return result["id"], title
+    raise RuntimeError("Approved review has no usable title.")
 
 
 def follow_up():
@@ -271,7 +323,7 @@ def follow_up():
         return
     day = now.date().isoformat()
     log, sha = read_log(day)
-    if not log or log["state"] not in {"scheduled", "schedule_unconfirmed"}:
+    if not log or log["state"] not in {"scheduled", "schedule_unconfirmed", "uploaded_private"}:
         if log and log["state"] == "uploading":
             raise RuntimeError("An upload attempt has no recorded outcome. Check YouTube Studio.")
         print("No pending public video for this day.")
@@ -305,7 +357,8 @@ def follow_up():
 
 if __name__ == "__main__":
     operations = {"prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
-                  "follow-up": follow_up, "verify-youtube": verify_youtube}
+                  "follow-up": follow_up, "verify-youtube": verify_youtube,
+                  "send-approval-check": send_approval_check, "confirm-approval-check": confirm_approval_check}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=operations)
     try:
