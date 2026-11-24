@@ -55,6 +55,8 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
 3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify Puzzlejam connections**에서 `youtube`를 선택하면 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
 4. YouTube Studio 오디오 보관함에서 내려받은 **Jazz In Paris**의 사용 조건을 확인하고 `assets/jazz-in-paris.mp3`에 넣습니다. 렌더러가 기존과 같이 약 18% 레벨에서 나레이션에 맞춰 믹싱합니다. 음원 파일을 넣기 전에는 위 변수로 나레이션만 쓰도록 명시적으로 선택할 수 있습니다.
 
+`oauth-site/`에 OAuth 앱의 홈페이지와 개인정보처리방침이 있습니다. 두 페이지를 같은 호스트에 배포하고 Google Auth Platform의 브랜딩에 URL을 등록합니다. 도메인 소유권 확인이 요구되면 Google Search Console에서 프로젝트 소유자 계정으로 확인합니다. [Google 브랜딩 요구 사항](https://developers.google.com/identity/verification/authentication-verification)
+
 ## 4. 시안 확인과 매일 실행
 
 **Verify Puzzlejam connections**에서 `discord`를 선택하면 시안 채널에 **연결 확인** 버튼을 보냅니다. 당일 해당 버튼을 누르면 Discord, Cloudflare, GitHub 순서로 검증한 뒤 그 채널에 결과를 알립니다. 이 작업에는 YouTube 인증과 배경음이 필요하지 않습니다.

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from datetime import datetime, time, timedelta, timezone
 import hashlib
 import hmac
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -12,12 +13,14 @@ import re
 import secrets
 import subprocess
 import sys
+from zipfile import ZipFile
 
 KST = timezone(timedelta(hours=9), "KST")
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 TARGET_CHANNEL = "UCXlCv5U9bn5wVJ6VoHJ_fvA"
 LOG_BRANCH = "publish-log"
+STATE_ARTIFACT = "puzzlejam-publication-state"
 
 
 def dates():
@@ -232,6 +235,26 @@ def init_log():
     response.raise_for_status()
 
 
+def published_video(day, entry):
+    run = entry["publication_run"]
+    response = github("GET", f"actions/runs/{run}/artifacts", params={"name": STATE_ARTIFACT})
+    response.raise_for_status()
+    artifacts = response.json()["artifacts"]
+    active = next((item for item in artifacts if item["name"] == STATE_ARTIFACT and not item["expired"]), None)
+    if not active or active["size_in_bytes"] > 64 * 1024:
+        raise RuntimeError("The private publication state is unavailable. Check YouTube Studio before retrying.")
+    archive = github("GET", f"actions/artifacts/{active['id']}/zip")
+    archive.raise_for_status()
+    with ZipFile(BytesIO(archive.content)) as bundle:
+        item = bundle.getinfo("publication-state.json")
+        if item.file_size > 4096:
+            raise RuntimeError("Invalid publication state size.")
+        state = json.loads(bundle.read(item))
+    if state["day"] != day or state["review_sha256"] != entry["review_sha256"]:
+        raise RuntimeError("Publication state belongs to a different approved video.")
+    return state["video_id"]
+
+
 def publish():
     event, publish_at = approval()
     raw = (BUILD / "review.json").read_bytes()
@@ -248,19 +271,24 @@ def publish():
     full_hash = hashlib.sha256(raw).hexdigest()
     log, sha = read_log(day)
     if not log:
-        log = {"state": "uploading", "run": review["run"], "comment": review["comment"], "review_sha256": full_hash}
+        log = {"state": "uploading", "review_sha256": full_hash,
+               "publication_run": os.environ["GITHUB_RUN_ID"], "comment": review["comment"]}
         if datetime.now(KST) >= publish_at - timedelta(minutes=3):
             raise RuntimeError("Upload did not start before the deadline.")
         sha = write_log(day, log)
         video_id, title = upload_private(service, video, review, publish_at)
-        log.update(state="uploaded_private", video_id=video_id, title=title)
+        (BUILD / "publication-state.json").write_bytes(json_bytes({
+            "day": day, "review_sha256": full_hash, "video_id": video_id,
+        }))
+        log.update(state="uploaded_private", title=title)
         sha = write_log(day, log, sha)
     elif log.get("review_sha256") != full_hash or log["state"] not in {"uploaded_private", "schedule_unconfirmed"}:
         print(f"An upload is already recorded for this day ({log['state']}).")
         return
+    else:
+        video_id = published_video(day, log)
 
-    video_id, title = log["video_id"], log["title"]
-    link = f"https://www.youtube.com/shorts/{video_id}"
+    title = log["title"]
     status = service.videos().list(part="status", id=video_id).execute().get("items", [])
     if not status:
         raise RuntimeError("YouTube could not locate the previously uploaded private video.")
@@ -269,7 +297,7 @@ def publish():
         if status.get("privacyStatus") != "private":
             raise RuntimeError("Only the private, approved upload can be scheduled.")
         if datetime.now(KST) >= publish_at - timedelta(minutes=1):
-            discord(f"20:00 공개 예약 마감으로 비공개 상태를 유지했어요. · {title}\n{link}")
+            discord(f"20:00 공개 예약 마감으로 비공개 상태를 유지했어요. · {title}")
             raise RuntimeError("Too late to schedule safely; the video remains private.")
         scheduled = publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         status = service.videos().update(part="status", body={"id": video_id, "status": {
@@ -279,9 +307,8 @@ def publish():
     confirmed = schedule_matches(status, publish_at)
     log["state"] = "scheduled" if confirmed else "schedule_unconfirmed"
     write_log(day, log, sha)
-    print(f"YouTube video ID: {video_id}")
-    discord(f"20:00 YouTube 예약 확인 · {title}\n{link}" if confirmed else
-            f"YouTube 업로드 완료 · 공개 예약 확인 필요\n{link}")
+    discord(f"20:00 YouTube 예약 확인 · {title}" if confirmed else
+            f"YouTube 업로드 완료 · 공개 예약 확인 필요 · {title}")
     if not confirmed:
         raise RuntimeError("YouTube returned a video but did not confirm the requested schedule.")
 
@@ -329,7 +356,7 @@ def follow_up():
         print("No pending public video for this day.")
         return
     service = youtube()
-    video_id = log["video_id"]
+    video_id = published_video(day, log)
     info = service.videos().list(part="status", id=video_id).execute()["items"]
     if not info or info[0]["status"]["privacyStatus"] != "public":
         raise RuntimeError("Video is not public yet. The next follow-up can check again.")
@@ -345,14 +372,13 @@ def follow_up():
         if existing or not page_token:
             break
     if not existing:
-        thread = service.commentThreads().insert(part="snippet", body={"snippet": {
+        service.commentThreads().insert(part="snippet", body={"snippet": {
             "channelId": TARGET_CHANNEL, "videoId": video_id,
             "topLevelComment": {"snippet": {"textOriginal": log["comment"]}},
         }}).execute()
-        existing = thread["snippet"]["topLevelComment"]
-    log.update(state="commented", comment_id=existing["id"])
+    log["state"] = "commented"
     write_log(day, log, sha)
-    discord(f'YouTube 공개 및 댓글 확인 · {log["title"]}\nhttps://www.youtube.com/shorts/{video_id}')
+    discord(f'YouTube 공개 및 댓글 확인 · {log["title"]}')
 
 
 if __name__ == "__main__":
