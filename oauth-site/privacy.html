@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>개인정보처리방침 · 퍼즐잠깐 게시 자동화</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <main>
+    <a href="index.html">퍼즐잠깐 게시 자동화</a>
+    <h1>개인정보처리방침</h1>
+    <p class="intro">퍼즐잠깐 채널 운영자가 YouTube 게시를 승인할 때 이 도구가 사용하는 데이터와 연결 해제 방법을 안내합니다.</p>
+    <h2>접근하는 데이터와 사용 목적</h2>
+    <p>운영자가 승인한 Google OAuth 연결로 YouTube 채널 식별자를 확인합니다. YouTube Data API를 통해 승인한 영상의 파일·제목·설명을 전송하고, 동영상 식별자와 공개 상태를 확인해 공개를 예약합니다. 공개 후 운영자 댓글을 작성하며, 중복 댓글을 방지하기 위해 해당 영상의 기존 댓글 본문과 작성 채널 식별자를 응답에서 비교합니다. 비교에 사용한 다른 작성자의 댓글은 별도로 보관하지 않습니다.</p>
+    <p>디스코드에서는 시안과 작업 결과를 지정된 채널에 보내고, 승인 메시지의 앱·채널·사용자 식별자와 서명을 검사합니다. Gemini에는 나레이션을 생성하기 위한 대본을 전송합니다. OAuth 인증 정보와 YouTube에서 조회한 댓글은 Gemini에 전달하지 않습니다.</p>
+    <h2>저장 및 처리 서비스</h2>
+    <p>YouTube 연결 정보는 운영자의 비공개 저장소에 GitHub Actions Secret으로 보관합니다. 시안 파일은 GitHub Actions에 최대 14일 동안 보관합니다. 게시 확인에 필요한 동영상 식별자는 1일 보관 기간을 설정한 비공개 실행 아티팩트에 저장합니다. 작업 날짜, 운영자가 승인한 제목, 처리 상태는 중복 게시를 방지하기 위한 운영 기록으로 남깁니다.</p>
+    <p>GitHub Actions는 작업을 실행하고, Cloudflare Workers는 디스코드 승인 신호를 확인해 GitHub에 전달합니다. Discord는 운영자가 지정한 채널에 시안과 결과를 표시합니다. 이 홈페이지에는 광고 및 방문자 분석 스크립트가 없습니다.</p>
+    <h2>권한 철회와 삭제</h2>
+    <p><a href="https://security.google.com/settings/security/permissions">Google 계정의 연결 관리</a>에서 이 도구의 접근 권한을 철회할 수 있습니다. 운영자는 비공개 GitHub 저장소의 YouTube 연결 정보와 아티팩트, 지정된 디스코드 채널의 시안 메시지를 삭제할 수 있습니다. YouTube에 남아 있는 영상과 댓글은 YouTube Studio에서 관리할 수 있습니다.</p>
+    <p>기록 삭제나 데이터 사용에 관한 문의는 <a href="https://www.youtube.com/channel/UCXlCv5U9bn5wVJ6VoHJ_fvA/about">퍼즐잠깐 채널의 연락처</a>에서 운영자에게 전달할 수 있습니다.</p>
+    <nav aria-label="제공자 정책">
+      <a href="https://www.youtube.com/t/terms">YouTube 서비스 약관</a>
+      <a href="https://policies.google.com/privacy">Google 개인정보처리방침</a>
+    </nav>
+  </main>
+</body>
+</html>
