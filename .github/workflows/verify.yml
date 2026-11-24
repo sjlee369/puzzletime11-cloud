@@ -1,6 +1,17 @@
-name: Verify YouTube connection
+name: Verify Puzzlejam connections
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Connection to verify
+        type: choice
+        default: youtube
+        options:
+          - youtube
+          - discord
+  repository_dispatch:
+    types: [puzzlejam-approval-check]
 
 permissions:
   contents: read
@@ -15,7 +26,25 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: python -m pip install 'google-api-python-client>=2,<3' 'requests>=2.32,<3'
-      - run: python pipeline.py verify-youtube
+      - if: github.event_name == 'workflow_dispatch' && inputs.target == 'youtube'
+        run: |
+          python -m pip install 'google-api-python-client>=2,<3' 'requests>=2.32,<3'
+          python pipeline.py verify-youtube
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+      - if: github.event_name == 'workflow_dispatch' && inputs.target == 'discord'
+        run: |
+          python -m pip install 'requests>=2.32,<3'
+          python pipeline.py send-approval-check
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+      - if: github.event_name == 'repository_dispatch'
+        run: |
+          python -m pip install 'requests>=2.32,<3'
+          python pipeline.py confirm-approval-check
+        env:
+          APPROVAL_SIGNING_KEY: ${{ secrets.APPROVAL_SIGNING_KEY }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
