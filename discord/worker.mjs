@@ -1,6 +1,6 @@
 const encoder = new TextEncoder();
 const discordApi = "https://discord.com/api/v10";
-const approvalPattern = /^approve:(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
+const approvalPattern = /^(approve|check):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
 
 function fromHex(hex) {
   if (!hex || !/^(?:[a-fA-F0-9]{2})+$/.test(hex)) throw new Error("Invalid hex");
@@ -23,19 +23,22 @@ function reply(content) {
   return Response.json({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
 }
 
-function approvalOpen(day) {
+function approvalOpen(day, check) {
   const now = Date.now();
   const deadline = Date.parse(`${day}T19:57:00+09:00`);
-  return new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) === day && now < deadline;
+  return new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) === day && (check || now < deadline);
 }
 
-async function dispatch(env, event, payload) {
-  let message = "GitHub에 승인 요청을 전달했어요. YouTube 예약이 확인되면 이 채널에 알려드릴게요.";
+async function dispatch(env, event, payload, check) {
+  let message = check ? "GitHub에 테스트 요청을 보냈어요. 연결 결과는 이 채널에 표시됩니다."
+    : "GitHub에 승인 요청을 전달했어요. YouTube 예약이 확인되면 이 채널에 알려드릴게요.";
   try {
     const secret = await crypto.subtle.importKey("raw", encoder.encode(env.APPROVAL_SIGNING_KEY),
       { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const { day, run, fingerprint, actor, interaction } = payload;
-    const bytes = encoder.encode([day, run, fingerprint, actor, interaction].join("|"));
+    const fields = [day, run, fingerprint, actor, interaction];
+    if (check) fields.unshift("check");
+    const bytes = encoder.encode(fields.join("|"));
     const proof = Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", secret, bytes)),
       (byte) => byte.toString(16).padStart(2, "0")).join("");
     const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`, {
@@ -47,12 +50,16 @@ async function dispatch(env, event, payload) {
         "User-Agent": "puzzlejam-discord-approval",
         "X-GitHub-Api-Version": "2022-11-28",
       },
-      body: JSON.stringify({ event_type: "puzzlejam-approved", client_payload: { ...payload, proof } }),
+      body: JSON.stringify({
+        event_type: check ? "puzzlejam-approval-check" : "puzzlejam-approved",
+        client_payload: { ...payload, proof },
+      }),
     });
     if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
   } catch (error) {
     console.error(error.name, "Discord approval dispatch failed");
-    message = "GitHub로 승인을 전달하지 못했어요. 연결 상태를 확인한 뒤 마감 전 다시 눌러 주세요.";
+    message = check ? "GitHub에 테스트 요청을 보내지 못했어요. 연결 설정을 확인해 주세요."
+      : "GitHub로 승인을 전달하지 못했어요. 연결 상태를 확인한 뒤 마감 전 다시 눌러 주세요.";
   }
   const response = await fetch(`${discordApi}/webhooks/${env.DISCORD_APPLICATION_ID}/${event.token}/messages/@original`, {
     method: "PATCH",
@@ -79,9 +86,11 @@ export default {
       return reply("등록된 승인자만 이 채널에서 승인할 수 있어요.");
     }
     const approval = approvalPattern.exec(event.data?.custom_id ?? "");
-    if (!approval || !approvalOpen(approval[1])) return reply("이 시안의 승인 시간이 끝났어요.");
-    const [, day, run, fingerprint] = approval;
-    context.waitUntil(dispatch(env, event, { day, run, fingerprint, actor, interaction: event.id }));
+    if (!approval) return reply("이 버튼은 사용할 수 없어요.");
+    const [, action, day, run, fingerprint] = approval;
+    const check = action === "check";
+    if (!approvalOpen(day, check)) return reply("이 버튼의 사용 시간이 끝났어요.");
+    context.waitUntil(dispatch(env, event, { day, run, fingerprint, actor, interaction: event.id }, check));
     return Response.json({ type: 5, data: { flags: 64 } });
   },
 };
