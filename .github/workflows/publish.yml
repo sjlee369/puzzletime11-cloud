@@ -3,6 +3,16 @@ name: Publish approved Shorts
 on:
   repository_dispatch:
     types: [puzzlejam-approved]
+  workflow_dispatch:
+    inputs:
+      review_run:
+        description: Original approved preview run ID
+        type: string
+        required: true
+      unfinished_video:
+        description: Incomplete private video ID verified in YouTube Studio
+        type: string
+        required: true
 
 permissions:
   actions: read
@@ -14,6 +24,7 @@ concurrency:
 
 jobs:
   upload:
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -49,7 +60,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   stage-instagram:
-    if: vars.PUZZLEJAM_INSTAGRAM_ENABLED == '1'
+    if: github.event_name == 'repository_dispatch' && vars.PUZZLEJAM_INSTAGRAM_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -76,3 +87,36 @@ jobs:
       - run: python instagram.py stage
       - if: failure()
         run: python -c "from pipeline import discord; discord('인스타그램 릴스 접수 실패. GitHub Actions에서 실행 기록을 확인해 주세요.')"
+  recover-youtube:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+      RECOVERY_REVIEW_RUN: ${{ inputs.review_run }}
+      FAILED_YOUTUBE_VIDEO_ID: ${{ inputs.unfinished_video }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/download-artifact@v4
+        with:
+          name: puzzlejam-review
+          run-id: ${{ inputs.review_run }}
+          github-token: ${{ github.token }}
+          path: build
+      - run: python -m pip install 'google-api-python-client>=2,<3' 'requests>=2.32,<3'
+      - run: python pipeline.py recover-youtube
+      - if: always() && hashFiles('build/publication-state.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: puzzlejam-publication-state
+          path: build/publication-state.json
+          if-no-files-found: error
+          retention-days: 1
+      - run: python pipeline.py follow-up
