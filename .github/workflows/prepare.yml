@@ -36,6 +36,7 @@ jobs:
           name: puzzlejam-review
           path: |
             build/review.mp4
+            build/reel.mp4
             build/review.json
           if-no-files-found: error
           retention-days: 14
@@ -46,3 +47,4 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          PUZZLEJAM_INSTAGRAM_ENABLED: ${{ vars.PUZZLEJAM_INSTAGRAM_ENABLED }}
