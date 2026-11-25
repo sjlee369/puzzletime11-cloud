@@ -117,11 +117,10 @@ def synthesize(phrases, run_dir):
                 audio.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
                 audio.writeframes(pcm)
         with wave.open(str(path), "rb") as audio:
-            lengths = audio.getnframes() / audio.getframerate()
-        limit = (2.85, 4.0, 4.0, 3.25)[index]
-        if not .5 <= lengths <= limit:
-            raise RuntimeError(f"Narration phrase {index + 1} is {lengths:.2f}s; review it before rendering.")
-        durations.append(lengths)
+            duration = audio.getnframes() / audio.getframerate()
+        if duration < .5:
+            raise RuntimeError(f"Narration phrase {index + 1} is only {duration:.2f}s.")
+        durations.append(duration)
         paths.append(path)
     return paths, durations
 
@@ -223,12 +222,18 @@ def render(plan, run_dir, music=None):
 
     voice_paths, durations = synthesize(plan["speech"], run_dir)
     offsets = (.28, 3.40, 7.90, 12.35)
-    filters = [
-        f"[{i+1}:a]aresample=48000,aformat=channel_layouts=stereo,"
-        f"adelay={round(t*1000)}:all=1[v{i}]" for i, t in enumerate(offsets)
-    ]
+    voice_slots = (2.85, 4.0, 4.0, 3.25)
+    filters, caption_durations = [], []
+    for index, (offset, duration, slot) in enumerate(zip(offsets, durations, voice_slots)):
+        speed = max(1, duration / slot)
+        tempo = f"atempo={speed:.6f}," if speed > 1 else ""
+        filters.append(
+            f"[{index+1}:a]aresample=48000,aformat=channel_layouts=stereo,"
+            f"{tempo}adelay={round(offset*1000)}:all=1[v{index}]"
+        )
+        caption_durations.append(min(duration, slot))
     narration = "[v0][v1][v2][v3]amix=inputs=4:normalize=0,highpass=f=70,apad"
-    bg, cards = graphics(plan, offsets, durations)
+    bg, cards = graphics(plan, offsets, caption_durations)
     surface = bg.crop((0, TILE_TOP, WIDTH, TILE_TOP+TILE_HEIGHT))
     cloud = points(plan)
     ffmpeg = get_ffmpeg_exe()
