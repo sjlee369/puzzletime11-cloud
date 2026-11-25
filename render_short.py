@@ -13,7 +13,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 MODEL = 'gemini-3.8-flash-tts'
 
 WIDTH, HEIGHT, FPS, DURATION = 1080, 1920, 30, 20
-TILE_TOP, TILE_HEIGHT = 381, 977
+TILE_TOP, TILE_HEIGHT = 385, 915
+CENTER_X, CENTER_Y = 520, 451
 PERIOD = 150
 OBJECTS = (
     ("캠핑 랜턴", [(-260, 95), (-224, 202), (-176, 199), (-150, 174), (171, 199),
@@ -30,7 +31,7 @@ OBJECTS = (
     ("테이블 램프", [(-235, 123), (-216, 127), (-49, 207), (-25, 213), (-16, 174),
                     (-15, 28), (197, 28), (216, 106), (255, 154), (270, 158)], "wave"),
 )
-PALETTES = ((96, 211, 255), (196, 164, 255), (112, 246, 207), (245, 162, 226))
+PALETTES = ((106, 211, 246), (179, 158, 245), (119, 224, 190), (245, 166, 211))
 OFFSETS = [(a, b) for a in range(-1, 3) for b in range(-1, 3)]
 OBJECT_EMOJIS = {
     "캠핑 랜턴": "🔥", "모래시계": "⏳", "찻주전자": "☕",
@@ -48,15 +49,17 @@ def font(size, bold=True):
     return ImageFont.truetype(str(path), size)
 
 
-def background():
+def background(accent):
     yy, xx = np.ogrid[:HEIGHT, :WIDTH]
-    halo = np.exp(-(((xx - 506) / 470) ** 2 + ((yy - 927) / 540) ** 2))
-    roll = np.exp(-(((xx - 755) / 680) ** 2 + ((yy - 660) / 660) ** 2))
-    return Image.fromarray(np.stack([
-        5 + 4 * halo + 2 * roll,
-        12 + 15 * halo + 3 * roll,
-        21 + 23 * halo + 7 * roll,
-    ], axis=2).astype(np.uint8))
+    halo = np.exp(-(((xx - 510) / 465) ** 2 + ((yy - 839) / 415) ** 2))
+    roll = np.exp(-(((xx - 718) / 350) ** 2 + ((yy - 640) / 660) ** 2))
+    floor = np.exp(-(((xx - 520) / 365) ** 2 + ((yy - 1223) / 42) ** 2))
+    values = np.stack([
+        base + 16 * halo + channel * .063 * roll + 9 * floor
+        for base, channel in zip((7, 10, 17), accent)
+    ], axis=2)
+    values += np.random.default_rng(17).uniform(-1.2, 1.2, (HEIGHT, WIDTH, 1))
+    return Image.fromarray(values.clip(0, 255).astype(np.uint8))
 
 
 def episode(day):
@@ -160,46 +163,73 @@ def points(plan):
         clouds.append(np.column_stack((41*np.cos(u)*np.cos(theta), 164-49*np.sin(u),
                                       41*np.cos(u)*np.sin(theta))))
     xyz = np.concatenate(clouds)
-    luminance = rng.uniform(.58, 1.18, (len(xyz), 1))
-    radii = rng.uniform(.94, 1.57, len(xyz))
-    rgb = (np.array(plan["color"]) * luminance).astype(np.float32)
-    return xyz, rgb, radii
+    white = np.array((236, 243, 255))
+    accent = np.array(plan["color"])
+    tint = rng.choice((.05, .21, .69), len(xyz), p=(.62, .22, .16))[:, None]
+    luminance = rng.uniform(.50, 1.0, (len(xyz), 1))
+    radii = rng.uniform(.89, 1.47, len(xyz))
+    spark = rng.random(len(xyz)) < .032
+    radii[spark] += .8
+    luminance[spark] += .25
+    rgb = ((white + (accent - white) * tint) * luminance).astype(np.float32)
+
+    # The marker is fixed to the model's surface in the same coordinate system.
+    heights, widths = np.array(profile).T
+    mark_y = heights[0] + .70 * (heights[-1] - heights[0])
+    mark_angle = .63
+    mark_r = np.interp(mark_y, heights, widths)
+    if detail == "wave":
+        mark_r += (9 + plan["seed"] % 11) * cos(3 * mark_angle)
+    marker = (mark_r * cos(mark_angle), mark_y, mark_r * sin(mark_angle))
+    return xyz, rgb, radii, marker
 
 
 def tile(cloud, phase):
-    xyz, colors, radius = cloud
-    x, y, z = xyz.T
+    xyz, colors, radius, marker = cloud
     angle = (phase % PERIOD) / PERIOD * tau + .55
-    screen_x = 516 + 1.15*(x*cos(angle)+z*sin(angle))
-    screen_y = 462 + y*1.15 + .37*(z*cos(angle)-x*sin(angle))
+    cosine, sine = cos(angle), sin(angle)
+
+    def project(x, y, z):
+        depth = z * cosine - x * sine
+        return CENTER_X + 1.23 * (x * cosine + z * sine), CENTER_Y + 1.23 * y + .29 * depth, depth
+
+    screen_x, screen_y, depth = project(*xyz.T)
     column, row = screen_x.astype(np.int32), screen_y.astype(np.int32)
-    dx, dy = screen_x-column, screen_y-row
+    dx, dy = screen_x - column, screen_y - row
+    light = .83 + .095 * np.sin(xyz[:, 1] / 135) + .075 * np.clip(depth / 230, -1, 1)
     field = np.zeros((TILE_HEIGHT, WIDTH, 3), dtype=np.float32)
     for oy, ox in OFFSETS:
-        strength = np.exp(-2.25*((dx-ox)**2+(dy-oy)**2)/radius**2)
-        np.add.at(field, (row+oy, column+ox), colors*strength[:, None])
+        strength = np.exp(-2.25 * ((dx - ox)**2 + (dy - oy)**2) / radius**2)
+        np.add.at(field, (row + oy, column + ox), colors * (strength * light)[:, None])
     raw = Image.fromarray(np.minimum(255, field).astype(np.uint8))
-    layer = ImageChops.add(raw, raw.filter(ImageFilter.GaussianBlur(5)))
-    bx, by = 516 + 264*cos(angle), 568 - 83*sin(angle)
+    layer = ImageChops.add(raw, raw.filter(ImageFilter.GaussianBlur(8)))
+    bx, by, depth = project(*marker)
+    intensity = .74 + .26 * np.clip(.5 + depth / 410, 0, 1)
+    pulse = 1 + .10 * cos(2 * angle)
+    gold = Image.new("RGB", layer.size)
+    gold_draw = ImageDraw.Draw(gold)
+    size = 14 * pulse
+    gold_draw.ellipse((bx-size, by-size, bx+size, by+size), fill=(186, 91, 24))
+    layer = ImageChops.add(layer, gold.filter(ImageFilter.GaussianBlur(12)))
     draw = ImageDraw.Draw(layer)
-    draw.ellipse((bx-13, by-13, bx+13, by+13), fill="#FFBD59")
-    draw.ellipse((bx-7, by-7, bx+7, by+7), fill="#FFF2C9")
+    for size, color in ((9.5, (255, 174, 60)), (4.5, (255, 247, 209))):
+        r = size * pulse
+        draw.ellipse((bx-r, by-r, bx+r, by+r), fill=tuple(round(v * intensity) for v in color))
     return layer
 
 
 def graphics(plan, times, durations):
-    bg = background()
+    bg = background(plan["color"])
     draw = ImageDraw.Draw(bg)
-    draw.text((516, 190), "퍼즐잠깐", font=font(31, False), fill="#A8C7D9", anchor="mt")
-    draw.text((516, 275), "회전방향을 생각만으로 바꾸기", font=font(54), fill="#F9FAFD", anchor="mt")
-    for y, left, right in [(1292, 165, 869), (1306, 240, 793)]:
-        draw.ellipse((left, y-52, right, y+52), outline="#1A3448", width=2)
+    draw.ellipse((126, 161, 139, 174), fill=plan["color"])
+    draw.text((154, 151), "퍼즐잠깐", font=font(31), fill="#D1DAE8", anchor="lt")
+    draw.text((125, 224), "생각만으로", font=font(88), fill="#F6F8FC", anchor="lt")
+    draw.text((130, 334), "회전 방향을 바꿀 수 있나요?", font=font(56), fill=plan["color"], anchor="lt")
     cards = [(0, DURATION, bg)]
     captions = [
         (start, min(15.9, start + duration + .27), phrase)
         for start, duration, phrase in zip(times, durations, plan["speech"])
     ]
-    captions.append((16, 19.55, "방향이 바뀌었다면\n좋아요와 구독 부탁드려요!"))
     face = font(49)
     for start, end, phrase in captions:
         image = bg.copy()
@@ -211,10 +241,21 @@ def graphics(plan, times, durations):
                 - d.textlength(" ".join(words[x:]), font=face)))
             phrase = " ".join(words[:mid]) + "\n" + " ".join(words[mid:])
         for line_num, line in enumerate(phrase.splitlines()):
-            d.text((516, 1415 + 66*line_num), line, font=face, anchor="mt",
-                   fill="#F9FAFD", stroke_width=3, stroke_fill="#091321")
+            d.text((CENTER_X, 1332 + 65 * line_num), line, font=face, anchor="mt",
+                   fill="#F9FAFD", stroke_width=2, stroke_fill="#090E17")
         cards.append((start, end, image))
+    ending = bg.copy()
+    draw_ending(ending, plan["color"], "구독", y=1312)
+    cards.append((16, 19.55, ending))
     return bg, cards
+
+
+def draw_ending(image, accent, action, y=12):
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((143, y, 897, y + 174), radius=30, fill="#111A29", outline="#2E3A4D", width=2)
+    draw.text((CENTER_X, y + 27), "방향이 바뀌었나요?", font=font(39), fill=accent, anchor="mt")
+    draw.text((CENTER_X, y + 89), f"좋아요와 {action} 부탁드려요", font=font(53),
+              fill="#F9FAFD", anchor="mt")
 
 
 def render(plan, run_dir, music=None):
@@ -255,7 +296,7 @@ def render(plan, run_dir, music=None):
         cmd += ["-i", str(path)]
     cmd += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[final]",
             "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-t", str(DURATION), "-movflags", "+faststart",
+            "-c:a", "aac", "-b:a", "128k", "-t", str(DURATION), "-movflags", "+faststart",
             str(destination)]
     cache = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as encoder:
@@ -274,3 +315,22 @@ def render(plan, run_dir, music=None):
             raise RuntimeError("Could not render the daily Short.")
     subprocess.run([ffmpeg, "-v", "error", "-i", str(destination), "-f", "null", "-"], check=True)
     return destination
+
+
+def render_reel(source, plan, run_dir):
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    ending = background(plan["color"]).crop((0, 1300, WIDTH, 1498))
+    draw_ending(ending, plan["color"], "팔로우")
+    overlay = run_dir / "instagram-ending.png"
+    ending.save(overlay)
+    reel = run_dir / "reel.mp4"
+    ffmpeg = get_ffmpeg_exe()
+    subprocess.run([
+        ffmpeg, "-v", "error", "-y", "-i", str(source), "-i", str(overlay),
+        "-filter_complex", "[0:v][1:v]overlay=y=1300:enable='between(t,16,19.549)'[v]",
+        "-map", "[v]", "-map", "0:a:0", "-c:v", "libx264", "-crf", "17",
+        "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+        str(reel),
+    ], check=True)
+    return reel

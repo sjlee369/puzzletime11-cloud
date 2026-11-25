@@ -1,6 +1,6 @@
 # 퍼즐잠깐 · 디스코드 시안 승인과 YouTube 게시
 
-GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 쇼츠를 제작합니다. 한국 시간 오후 7시쯤 디스코드에 MP4 시안을 보냅니다. 오후 7시 57분 전까지 지정된 계정이 시안의 **이 영상 승인**을 누르면, 같은 원본 파일을 YouTube에 올리고 오후 8시 공개를 예약합니다. 당일 승인 기록이 없으면 영상이 게시되지 않습니다. 공개가 확인되면 채널 계정으로 요청하신 첫 댓글을 남깁니다.
+GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 시안을 제작합니다. 한국 시간 오후 7시쯤 Discord에 시안을 전송합니다. 지정된 계정이 오후 7시 57분 전까지 **이 영상 승인**을 누르면 YouTube에 오후 8시 공개를 예약합니다. Instagram을 연결한 경우 같은 구성과 음악을 사용한 릴스도 접수하고 오후 8시 이후에 공개합니다. 각 파일은 승인한 시안에 기록된 해시를 사용해 확인합니다. 공개가 확인되면 각 채널 계정으로 첫 댓글을 남깁니다.
 
 > GitHub Actions와 Cloudflare Workers에서 실행하므로 연결을 끝낸 뒤에는 PC를 꺼도 됩니다. GitHub 예약 실행과 YouTube 처리 시간에 따라 시안이나 공개가 지연될 수 있으니 가능하면 오후 7시 50분까지 승인해 주세요.
 
@@ -18,6 +18,9 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
 | Variable | `DISCORD_APPROVER_ID` | 시안을 승인할 본인의 디스코드 숫자 사용자 ID |
 | Variable | `PUZZLEJAM_SCHEDULE_ENABLED` | 연결과 수동 시안을 확인한 뒤 `1`로 설정 |
 | Variable | `PUZZLEJAM_ALLOW_NO_MUSIC` | BGM 파일 없이 나레이션만 사용하려는 경우에만 `1` |
+| Secret | `INSTAGRAM_ACCESS_TOKEN` | 퍼즐잠깐 계정 전용 Meta Business Integration System User 액세스 토큰 |
+| Variable | `INSTAGRAM_ACCOUNT_ID` | `@puzzletime11` 프로페셔널 계정의 Instagram 숫자 ID |
+| Variable | `PUZZLEJAM_INSTAGRAM_ENABLED` | Instagram 연결 검증 후 `1`로 설정 |
 
 토큰과 OAuth JSON은 각 서비스의 Secrets 항목에 입력하세요. 저장소 파일이나 채팅 메시지에 넣으면 안 됩니다. `publish-log` 브랜치는 첫 게시 때 자동으로 생성됩니다. Actions 권한 정책에서 해당 워크플로의 `contents: write` 사용을 허용해야 합니다.
 
@@ -53,7 +56,7 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
    ```
 
 3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify Puzzlejam connections**에서 `youtube`를 선택하면 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
-4. YouTube Studio 오디오 보관함에서 내려받은 **Jazz In Paris**의 사용 조건을 확인하고 `assets/jazz-in-paris.mp3`에 넣습니다. 렌더러가 기존과 같이 약 18% 레벨에서 나레이션에 맞춰 믹싱합니다. 음원 파일을 넣기 전에는 위 변수로 나레이션만 쓰도록 명시적으로 선택할 수 있습니다.
+4. `soundtrack.py`가 한국 시간 날짜에 따라 Airport Lounge, Local Forecast - Slower, George Street Shuffle을 돌려 씁니다. 세 곡은 Kevin MacLeod의 CC BY 4.0 음원이며, `assets/`에는 이 템플릿용으로 자른 구간을 보관합니다. YouTube 설명과 Instagram 캡션에 제목, 작곡가, 원곡 및 라이선스 링크, 편집 여부가 포함됩니다. 두 파일 모두 나레이션과 배경음이 믹싱되어 있습니다.
 
 `oauth-site/`에 OAuth 앱의 홈페이지와 개인정보처리방침이 있습니다. 두 페이지를 같은 호스트에 배포하고 Google Auth Platform의 브랜딩에 URL을 등록합니다. 도메인 소유권 확인이 요구되면 Google Search Console에서 프로젝트 소유자 계정으로 확인합니다. [Google 브랜딩 요구 사항](https://developers.google.com/identity/verification/authentication-verification)
 
@@ -65,7 +68,14 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
 2. Actions의 **Publish approved Shorts**와 디스코드의 예약 확인 메시지에서 결과를 확인합니다. 성공한 날에는 오후 8시 이후 댓글 확인이 자동으로 실행됩니다. 필요하면 **Check YouTube publication and add comment**를 당일 오후 8시 이후 수동으로 실행할 수 있습니다.
 3. 매일 실행하려면 `PUZZLEJAM_SCHEDULE_ENABLED=1`을 설정합니다. 수동 시안을 여러 번 보내도 같은 날 영상은 한 건만 업로드합니다. 승인 이후 연결이 끊겨 게시 기록이 `uploading`에서 멈추면 YouTube Studio에서 해당 날짜 영상을 확인합니다. 상태가 불확실한 동안 중복 업로드는 막힙니다.
 
-이 저장소는 YouTube 쇼츠용입니다. Instagram 게시와 댓글은 별도 Meta 계정 연결이 필요합니다.
+## 5. Instagram 릴스 연결
+
+1. Meta 앱의 Instagram API with Unified Login에 `@puzzletime11` 프로페셔널 계정만 지정합니다. `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` 권한을 부여합니다. Meta가 발급한 토큰의 만료 설정은 앱 대시보드에서 확인합니다.
+2. GitHub Secret에 `INSTAGRAM_ACCESS_TOKEN`, Variable에 `INSTAGRAM_ACCOUNT_ID`를 각각 등록합니다. **Publish and verify Instagram Reels → Run workflow → verify**를 실행해 계정과 게시 권한을 확인합니다.
+3. 검증이 끝나면 `PUZZLEJAM_INSTAGRAM_ENABLED=1`을 추가합니다. 이후 승인한 새 시안의 릴스 파일을 Meta에 전송합니다. GitHub Actions가 오후 8시 이후 컨테이너를 발행하고, 공개 상태와 댓글을 확인해 Discord에 알립니다.
+4. 릴스가 오후 8시 이후에도 처리 중이면 다음 실행에서 동일한 컨테이너를 확인합니다. 같은 날 공개된 영상에는 동일한 댓글을 한 번만 남깁니다. 공개 시각은 GitHub Actions 실행과 Meta의 영상 처리 시간에 따라 늦어질 수 있습니다.
+
+[Meta 계정 인증](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) · [Meta 릴스 게시](https://developers.facebook.com/documentation/instagram-platform/content-publishing) · [음원 라이선스](https://creativecommons.org/licenses/by/4.0/)
 
 ## 공식 문서
 

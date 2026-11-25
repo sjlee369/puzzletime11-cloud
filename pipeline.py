@@ -63,28 +63,35 @@ def discord(content, buttons=None, attachment=None):
 
 def prepare():
     from imageio_ffmpeg import get_ffmpeg_exe
-    from render_short import episode, render
+    from render_short import episode, render, render_reel
+    from soundtrack import soundtrack
 
     now, publish_at = dates()
     if now >= publish_at - timedelta(minutes=3):
         raise RuntimeError("Today's review deadline has passed.")
     BUILD.mkdir(exist_ok=True)
     plan = episode(now.date())
-    music = ROOT / "assets" / "jazz-in-paris.mp3"
+    music, track, credit = soundtrack(now.date(), ROOT / "assets")
     if not music.is_file():
         if os.environ.get("ALLOW_NO_MUSIC") != "1":
-            raise RuntimeError("Add the official Jazz In Paris MP3 under assets/, or opt in to voice-only videos.")
-        music = None
+            raise RuntimeError(f"Missing soundtrack asset: {music.name}.")
+        music = track = None
+        credit = ""
     video = render(plan, BUILD, music)
+    reel = render_reel(video, plan, BUILD)
+    description = plan["description"] + ("\n\n" + credit if credit else "")
     manifest = {
         "day": now.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
         "titles": plan["title_candidates"],
-        "description": plan["description"],
+        "description": description,
         "comment": plan["youtube_comment"],
         "video_sha256": file_hash(video),
-        "music": "Jazz In Paris" if music else None,
+        "reel_sha256": file_hash(reel),
+        "instagram_caption": f'{plan["title"]}\n\n' + description,
+        "instagram_comment": plan["instagram_comment"],
+        "music": track,
     }
     (BUILD / "review.json").write_bytes(json_bytes(manifest))
     preview = BUILD / "discord-preview.mp4"
@@ -106,9 +113,10 @@ def notify():
         raise RuntimeError("The approval window has closed.")
     key = f'{review["day"]}:{review["run"]}:{hashlib.sha256(raw).hexdigest()[:24]}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
+    destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     discord(
-        f'**{review["titles"][0]}**\n{review["day"]} 시안 · 한국 시간 19:57까지 승인 · 20:00 공개 예정'
-        + ("\n음악 없이 나레이션만 들어간 시안입니다." if not review["music"] else ""),
+        f'**{review["titles"][0]}**\n{review["day"]} 시안 · 한국 시간 19:57까지 승인 · {destinations} 20:00 공개 예정'
+        + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
             {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": "approve:" + key},
             {"type": 2, "style": 5, "label": "GitHub 원본", "url": f'{repo_url}/actions/runs/{review["run"]}'},
@@ -200,10 +208,10 @@ def github(method, endpoint, **kwargs):
     return response
 
 
-def read_log(day):
+def read_log(day, *, directory="publication-log"):
     import base64
 
-    response = github("GET", f"contents/publication-log/{day}.json", params={"ref": LOG_BRANCH})
+    response = github("GET", f"contents/{directory}/{day}.json", params={"ref": LOG_BRANCH})
     if response.status_code == 404:
         return None, None
     response.raise_for_status()
@@ -211,7 +219,7 @@ def read_log(day):
     return json.loads(base64.b64decode(data["content"])), data["sha"]
 
 
-def write_log(day, data, sha=None):
+def write_log(day, data, sha=None, *, directory="publication-log"):
     import base64
 
     payload = {
@@ -221,7 +229,12 @@ def write_log(day, data, sha=None):
     }
     if sha:
         payload["sha"] = sha
-    response = github("PUT", f"contents/publication-log/{day}.json", json=payload)
+    endpoint = f"contents/{directory}/{day}.json"
+    response = github("PUT", endpoint, json=payload)
+    if response.status_code == 409:
+        _, current_sha = read_log(day, directory=directory)
+        if current_sha == sha:
+            response = github("PUT", endpoint, json=payload)
     response.raise_for_status()
     return response.json()["content"]["sha"]
 
@@ -232,6 +245,8 @@ def init_log():
         response = github("POST", "git/refs", json={
             "ref": f"refs/heads/{LOG_BRANCH}", "sha": os.environ["GITHUB_SHA"],
         })
+        if response.status_code == 422:
+            response = github("GET", f"git/ref/heads/{LOG_BRANCH}")
     response.raise_for_status()
 
 
@@ -255,7 +270,7 @@ def published_video(day, entry):
     return state["video_id"]
 
 
-def publish():
+def approved_review():
     event, publish_at = approval()
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
@@ -264,11 +279,15 @@ def publish():
         event["day"], event["run"], event["fingerprint"],
     ) or file_hash(video) != review["video_sha256"] or review["publish_at"] != publish_at.isoformat():
         raise RuntimeError("The video or metadata does not match the approved preview.")
+    return review, publish_at, hashlib.sha256(raw).hexdigest()
 
+
+def publish():
+    review, publish_at, full_hash = approved_review()
+    video = BUILD / "review.mp4"
     day = review["day"]
     service = youtube()
     init_log()
-    full_hash = hashlib.sha256(raw).hexdigest()
     log, sha = read_log(day)
     if not log:
         log = {"state": "uploading", "review_sha256": full_hash,
