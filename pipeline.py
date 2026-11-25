@@ -173,7 +173,7 @@ def youtube():
     from google.oauth2.credentials import Credentials
     from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
-    from httplib2 import Http
+    from googleapiclient.http import build_http
 
     raw = os.environ.get("YOUTUBE_OAUTH_JSON")
     if not raw:
@@ -181,7 +181,10 @@ def youtube():
     info = json.loads(raw)
     credentials = Credentials.from_authorized_user_info(info)
     credentials.refresh(Request())
-    service = build("youtube", "v3", http=AuthorizedHttp(credentials, http=Http(timeout=25)), cache_discovery=False)
+    # Google's transport passes resumable-upload HTTP 308 responses to the uploader.
+    transport = build_http()
+    transport.timeout = 25
+    service = build("youtube", "v3", http=AuthorizedHttp(credentials, http=transport), cache_discovery=False)
     channels = service.channels().list(part="id", mine=True).execute().get("items", [])
     if not any(item["id"] == TARGET_CHANNEL for item in channels):
         raise RuntimeError("YouTube OAuth must belong to the 퍼즐잠깐 channel.")
@@ -342,7 +345,7 @@ def upload_private(service, video, review, publish_at):
     from googleapiclient.http import MediaFileUpload
 
     for index, title in enumerate(review["titles"]):
-        if datetime.now(KST) >= publish_at - timedelta(minutes=2):
+        if publish_at is not None and datetime.now(KST) >= publish_at - timedelta(minutes=2):
             raise RuntimeError("Upload window closed before sending the file.")
         request = service.videos().insert(part="snippet,status", body={
             "snippet": {"title": title, "description": review["description"], "categoryId": "24"},
@@ -362,6 +365,68 @@ def upload_private(service, video, review, publish_at):
     raise RuntimeError("Approved review has no usable title.")
 
 
+def recover_youtube():
+    now, publish_at = dates()
+    if now < publish_at:
+        raise RuntimeError("The scheduled public time has not arrived.")
+    day = now.date().isoformat()
+    raw = (BUILD / "review.json").read_bytes()
+    review = json.loads(raw)
+    video = BUILD / "review.mp4"
+    log, sha = read_log(day)
+    if (
+        not log or log["state"] != "uploading"
+        or log["review_sha256"] != hashlib.sha256(raw).hexdigest()
+        or review["day"] != day or review["run"] != os.environ["RECOVERY_REVIEW_RUN"]
+        or file_hash(video) != review["video_sha256"]
+    ):
+        raise RuntimeError("Recovery requires the exact approved video with an unfinished upload today.")
+
+    prior_run = github("GET", f'actions/runs/{log["publication_run"]}')
+    prior_run.raise_for_status()
+    prior = prior_run.json()
+    if (prior.get("event"), prior.get("conclusion"), prior.get("path")) != (
+        "repository_dispatch", "failure", ".github/workflows/publish.yml",
+    ):
+        raise RuntimeError("The original approval run is not a failed publication run.")
+
+    prior_id = os.environ["FAILED_YOUTUBE_VIDEO_ID"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", prior_id):
+        raise RuntimeError("Invalid ID for the unfinished upload.")
+    service = youtube()
+    items = service.videos().list(part="snippet,status,contentDetails", id=prior_id).execute().get("items", [])
+    if len(items) != 1:
+        raise RuntimeError("Could not verify the unfinished video in the channel.")
+    item = items[0]
+    if (
+        item["snippet"]["channelId"] != TARGET_CHANNEL or item["snippet"]["title"] not in review["titles"]
+        or item["status"].get("privacyStatus") != "private" or item["status"].get("publishAt")
+        or item["status"].get("uploadStatus") == "processed"
+        or item.get("contentDetails", {}).get("duration") not in (None, "PT0S", "P0D")
+    ):
+        raise RuntimeError("The original upload is not verifiably incomplete. Check YouTube Studio.")
+
+    log.update(
+        state="recovery_uploading", original_publication_run=log["publication_run"],
+        publication_run=os.environ["GITHUB_RUN_ID"],
+    )
+    sha = write_log(day, log, sha)
+    video_id, title = upload_private(service, video, review, None)
+    (BUILD / "publication-state.json").write_bytes(json_bytes({
+        "day": day, "review_sha256": log["review_sha256"], "video_id": video_id,
+    }))
+    log.update(state="uploaded_private", title=title)
+    sha = write_log(day, log, sha)
+    status = service.videos().update(part="status", body={"id": video_id, "status": {
+        "privacyStatus": "public", "selfDeclaredMadeForKids": False,
+    }}).execute().get("status", {})
+    if status.get("privacyStatus") != "public":
+        raise RuntimeError("YouTube did not confirm that the recovery upload was made public.")
+    log["state"] = "published"
+    write_log(day, log, sha)
+    discord(f"YouTube 공개 복구 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
+
+
 def follow_up():
     now, publish_at = dates()
     if now < publish_at:
@@ -369,8 +434,8 @@ def follow_up():
         return
     day = now.date().isoformat()
     log, sha = read_log(day)
-    if not log or log["state"] not in {"scheduled", "schedule_unconfirmed", "uploaded_private"}:
-        if log and log["state"] == "uploading":
+    if not log or log["state"] not in {"scheduled", "schedule_unconfirmed", "uploaded_private", "published"}:
+        if log and log["state"] in {"uploading", "recovery_uploading"}:
             raise RuntimeError("An upload attempt has no recorded outcome. Check YouTube Studio.")
         print("No pending public video for this day.")
         return
@@ -402,6 +467,7 @@ def follow_up():
 
 if __name__ == "__main__":
     operations = {"prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
+                  "recover-youtube": recover_youtube,
                   "follow-up": follow_up, "verify-youtube": verify_youtube,
                   "send-approval-check": send_approval_check, "confirm-approval-check": confirm_approval_check}
     parser = argparse.ArgumentParser(description=__doc__)
