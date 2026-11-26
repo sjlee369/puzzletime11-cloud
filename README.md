@@ -56,7 +56,7 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
    ```
 
 3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify Puzzlejam connections**에서 `youtube`를 선택하면 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
-4. `soundtrack.py`가 한국 시간 날짜에 따라 Airport Lounge, Local Forecast - Slower, George Street Shuffle을 돌려 씁니다. 세 곡은 Kevin MacLeod의 CC BY 4.0 음원이며, `assets/`에는 이 템플릿용으로 자른 구간을 보관합니다. YouTube 설명에는 곡명, 작곡가, 원곡과 라이선스 링크에 `발췌·편집`을 붙입니다. YouTube 제목의 이모지 후보 모두에 `#shorts #착시 #신기한영상`을 붙입니다.
+4. `soundtrack.py`가 한국 시간 날짜에 따라 Fake It Til You Fake It, Compy Jazz, Flutey Jazz를 돌려 씁니다. Kevin MacLeod가 FreePD에서 CC0로 공개한 곡이며, `assets/`에 반주 구간을 보관합니다. 곡명은 Discord 시안 알림에서 확인할 수 있습니다. YouTube 제목의 이모지 후보 모두에 `#shorts #착시 #신기한영상`을 붙입니다. [작곡가의 공개 기록](https://www.patreon.com/kmacleod/posts/public-domain-6826389) · [FreePD 음원 보관본](https://freepd.cn/music/misc)
 
 `oauth-site/`에 OAuth 앱의 홈페이지와 개인정보처리방침이 있습니다. 두 페이지를 같은 호스트에 배포하고 Google Auth Platform의 브랜딩에 URL을 등록합니다. 도메인 소유권 확인이 요구되면 Google Search Console에서 프로젝트 소유자 계정으로 확인합니다. [Google 브랜딩 요구 사항](https://developers.google.com/identity/verification/authentication-verification)
 
@@ -83,7 +83,7 @@ YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query
 3. 검증이 끝나면 `PUZZLEJAM_INSTAGRAM_ENABLED=1`을 추가합니다. 이후 승인한 새 시안의 릴스 파일을 Meta에 전송합니다. GitHub Actions가 오후 8시 이후 컨테이너를 발행하고, 공개 상태와 댓글을 확인해 Discord에 알립니다.
 4. 릴스가 오후 8시 이후에도 처리 중이면 다음 실행에서 동일한 컨테이너를 확인합니다. 같은 날 공개된 영상에는 동일한 댓글을 한 번만 남깁니다. 공개 시각은 GitHub Actions 실행과 Meta의 영상 처리 시간에 따라 늦어질 수 있습니다.
 
-[Meta 계정 인증](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) · [Meta 릴스 게시](https://developers.facebook.com/documentation/instagram-platform/content-publishing) · [음원 라이선스](https://creativecommons.org/licenses/by/4.0/)
+[Meta 계정 인증](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) · [Meta 릴스 게시](https://developers.facebook.com/documentation/instagram-platform/content-publishing) · [음원 라이선스](https://creativecommons.org/publicdomain/zero/1.0/)
 
 ## 공식 문서
 

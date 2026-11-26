@@ -73,29 +73,24 @@ def prepare():
         raise RuntimeError("Today's review deadline has passed.")
     BUILD.mkdir(exist_ok=True)
     plan = episode(now.date())
-    music, track, credit = soundtrack(now.date(), ROOT / "assets")
+    music, track = soundtrack(now.date(), ROOT / "assets")
     if not music.is_file():
         if os.environ.get("ALLOW_NO_MUSIC") != "1":
             raise RuntimeError(f"Missing soundtrack asset: {music.name}.")
         music = track = None
-        credit = ""
     video = render(plan, BUILD, music)
     reel = render_reel(video, plan, BUILD)
     description = plan["description"]
-    youtube_description = description + (f"\n\n{credit} (발췌·편집)" if credit else "")
-    instagram_description = description + (
-        f"\n\n{credit}\n일부 구간을 편집해 나레이션과 믹싱했습니다." if credit else ""
-    )
     manifest = {
         "day": now.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
         "titles": [f"{title} {YOUTUBE_TITLE_HASHTAGS}" for title in plan["title_candidates"]],
-        "description": youtube_description,
+        "description": description,
         "comment": plan["youtube_comment"],
         "video_sha256": file_hash(video),
         "reel_sha256": file_hash(reel),
-        "instagram_caption": f'{plan["title"]}\n\n' + instagram_description,
+        "instagram_caption": f'{plan["title"]}\n\n' + description,
         "instagram_comment": plan["instagram_comment"],
         "music": track,
     }
