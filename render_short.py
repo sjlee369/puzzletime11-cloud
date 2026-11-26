@@ -17,6 +17,10 @@ TILE_TOP, TILE_HEIGHT = 385, 915
 CENTER_X, CENTER_Y = 520, 451
 PERIOD = 150
 OBJECTS = (
+    ("강아지", None, "dog"),
+    ("사람", None, "human"),
+    ("고양이", None, "cat"),
+    ("리본 고리", None, "ribbon"),
     ("캠핑 랜턴", [(-260, 95), (-224, 202), (-176, 199), (-150, 174), (171, 199),
                  (196, 218), (264, 218), (281, 181)], "handle"),
     ("모래시계", [(-276, 218), (-252, 218), (-238, 175), (-179, 158), (-71, 92),
@@ -34,6 +38,7 @@ OBJECTS = (
 PALETTES = ((106, 211, 246), (179, 158, 245), (119, 224, 190), (245, 166, 211))
 OFFSETS = [(a, b) for a in range(-1, 3) for b in range(-1, 3)]
 OBJECT_EMOJIS = {
+    "강아지": "🐶", "사람": "👋", "고양이": "🐱", "리본 고리": "✨",
     "캠핑 랜턴": "🔥", "모래시계": "⏳", "찻주전자": "☕",
     "초승달 화병": "🌙", "종": "🔔", "테이블 램프": "💡",
 }
@@ -64,7 +69,8 @@ def background(accent):
 
 def episode(day):
     offset = (day - date(2026, 1, 1)).days
-    name, profile, detail = OBJECTS[offset % len(OBJECTS)]
+    subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
+    name, profile, detail = OBJECTS[subject_index]
     first = (
         f"{name}, 어느 쪽으로 돌고 있나요?",
         f"지금 이 {name}, 어느 쪽으로 보이나요?",
@@ -128,8 +134,120 @@ def synthesize(phrases, run_dir):
     return paths, durations
 
 
-def points(plan):
-    rng = np.random.default_rng(plan["seed"])
+def ellipsoid(rng, center, axes, count):
+    height = rng.uniform(-1, 1, count)
+    angle = rng.uniform(0, tau, count)
+    horizontal = np.sqrt(1 - height**2)
+    unit = np.column_stack((horizontal * np.cos(angle), height, horizontal * np.sin(angle)))
+    return np.asarray(center) + unit * axes
+
+
+def tube(rng, start, end, radii, count):
+    start, end = np.asarray(start), np.asarray(end)
+    axis = end - start
+    forward = axis / np.linalg.norm(axis)
+    reference = (1, 0, 0) if abs(forward[2]) > .9 else (0, 0, 1)
+    side = np.cross(forward, reference)
+    side /= np.linalg.norm(side)
+    up = np.cross(forward, side)
+    t = rng.random((count, 1))
+    angle = rng.uniform(0, tau, (count, 1))
+    radius = radii[0] + t * (radii[1] - radii[0])
+    return start + t * axis + radius * (np.cos(angle) * side + np.sin(angle) * up)
+
+
+def familiar_points(kind, rng):
+    # Each body has its own silhouette and a marker fixed to the main ellipsoid.
+    if kind == "dog":
+        body = ((-35, 27, 0), (147, 89, 73))
+        parts = [
+            (*body, 4800), ((119, -74, 0), (65, 85, 58), 2800),
+            ((185, -62, 0), (63, 42, 42), 1900),
+            ((238, -69, 0), (19, 23, 25), 550),
+            ((-121, 88, 0), (57, 62, 64), 1250),
+        ]
+        limbs = [
+            ((-169, 5, 0), (-234, -43, 0), (31, 22), 740),
+            ((-234, -43, 0), (-265, -112, 13), (22, 7), 580),
+        ]
+        for z in (-48, 48):
+            parts += [
+                ((95, -63, z), (32, 62, 16), 1150),
+                ((166, -99, z), (10, 11, 9), 140),
+                ((97, 205, z), (30, 20, 26), 430),
+                ((-95, 205, z), (30, 20, 27), 430),
+            ]
+            limbs += [
+                ((75, 78, z), (84, 203, z), (27, 19), 880),
+                ((-123, 84, z), (-108, 203, z), (32, 19), 910),
+            ]
+    elif kind == "cat":
+        body = ((-53, 68, 0), (106, 140, 77))
+        parts = [
+            (*body, 4800), ((71, -113, 0), (86, 69, 66), 3200),
+            ((149, -90, 0), (32, 24, 39), 1050),
+            ((-103, 137, 0), (76, 70, 79), 1600),
+        ]
+        limbs = [
+            ((44, -73, 0), (16, 33, 0), (45, 57), 1800),
+            ((-142, 174, 38), (-224, 180, 67), (24, 17), 900),
+            ((-224, 180, 67), (-269, 116, 63), (17, 8), 620),
+        ]
+        for z in (-36, 36):
+            parts += [
+                ((115, -126, z * 1.55), (10, 10, 9), 145),
+                ((68, 205, z), (35, 18, 23), 450),
+            ]
+            limbs += [
+                ((51, -150, z), (31, -236, z * 1.55), (34, 3), 980),
+                ((42, 41, z), (52, 198, z), (23, 16), 980),
+            ]
+    else:
+        body = ((0, -83, 0), (65, 89, 37))
+        parts = [
+            (*body, 3900), ((2, -237, 0), (43, 55, 41), 2200),
+            ((0, 4, 0), (58, 39, 34), 1200),
+            ((-48, 224, 24), (28, 17, 44), 620),
+            ((49, 224, -16), (26, 17, 43), 620),
+            ((-157, -196, 12), (17, 26, 14), 475),
+            ((127, 40, 24), (16, 25, 15), 430),
+        ]
+        limbs = [
+            ((0, -200, 0), (0, -156, 0), (25, 27), 620),
+            ((-49, -147, 0), (-103, -105, 0), (24, 18), 780),
+            ((-103, -105, 0), (-152, -180, 12), (18, 12), 760),
+            ((49, -147, 0), (95, -73, 17), (24, 17), 820),
+            ((95, -73, 17), (127, 25, 24), (17, 12), 800),
+            ((-31, 13, 0), (-44, 113, 20), (29, 22), 1090),
+            ((-44, 113, 20), (-48, 223, 24), (22, 13), 1000),
+            ((31, 13, 0), (39, 112, -17), (29, 22), 1090),
+            ((39, 112, -17), (49, 223, -20), (22, 13), 1000),
+        ]
+
+    clouds = [ellipsoid(rng, *part) for part in parts]
+    clouds.extend(tube(rng, *limb) for limb in limbs)
+    center, axes = body
+    marker = np.asarray(center) + np.asarray(axes) * np.array((.36, -.27, np.sqrt(1 - .36**2 - .27**2)))
+    return np.concatenate(clouds), marker
+
+
+def ribbon_points(rng):
+    def surface(angle, edge):
+        radius = 164 + edge * np.cos(angle * 1.5)
+        return np.stack((
+            radius * np.cos(angle),
+            -radius * np.sin(angle),
+            edge * np.sin(angle * 1.5) + 31 * np.sin(2 * angle),
+        ), axis=-1)
+
+    angles = rng.uniform(0, tau, 13900)
+    edges = rng.uniform(-48, 48, len(angles))
+    xyz = surface(angles, edges)
+    xyz += rng.uniform(-2.8, 2.8, xyz.shape)
+    return xyz, surface(4.45, 37)
+
+
+def profile_points(plan, rng):
     clouds = []
     profile = plan["profile"]
     for (y0, r0), (y1, r1) in zip(profile[:-1], profile[1:]):
@@ -162,7 +280,25 @@ def points(plan):
         theta = rng.uniform(0, tau, len(u))
         clouds.append(np.column_stack((41*np.cos(u)*np.cos(theta), 164-49*np.sin(u),
                                       41*np.cos(u)*np.sin(theta))))
-    xyz = np.concatenate(clouds)
+    heights, widths = np.array(profile).T
+    mark_y = heights[0] + .70 * (heights[-1] - heights[0])
+    mark_angle = .63
+    mark_r = np.interp(mark_y, heights, widths)
+    if detail == "wave":
+        mark_r += (9 + plan["seed"] % 11) * cos(3 * mark_angle)
+    marker = (mark_r * cos(mark_angle), mark_y, mark_r * sin(mark_angle))
+    return np.concatenate(clouds), marker
+
+
+def points(plan):
+    rng = np.random.default_rng(plan["seed"])
+    kind = plan["detail"]
+    if plan["profile"] is not None:
+        xyz, marker = profile_points(plan, rng)
+    elif kind == "ribbon":
+        xyz, marker = ribbon_points(rng)
+    else:
+        xyz, marker = familiar_points(kind, rng)
     white = np.array((236, 243, 255))
     accent = np.array(plan["color"])
     tint = rng.choice((.05, .21, .69), len(xyz), p=(.62, .22, .16))[:, None]
@@ -172,15 +308,6 @@ def points(plan):
     radii[spark] += .8
     luminance[spark] += .25
     rgb = ((white + (accent - white) * tint) * luminance).astype(np.float32)
-
-    # The marker is fixed to the model's surface in the same coordinate system.
-    heights, widths = np.array(profile).T
-    mark_y = heights[0] + .70 * (heights[-1] - heights[0])
-    mark_angle = .63
-    mark_r = np.interp(mark_y, heights, widths)
-    if detail == "wave":
-        mark_r += (9 + plan["seed"] % 11) * cos(3 * mark_angle)
-    marker = (mark_r * cos(mark_angle), mark_y, mark_r * sin(mark_angle))
     return xyz, rgb, radii, marker
 
 

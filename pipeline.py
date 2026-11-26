@@ -13,6 +13,7 @@ import re
 import secrets
 import subprocess
 import sys
+from time import sleep
 from zipfile import ZipFile
 
 KST = timezone(timedelta(hours=9), "KST")
@@ -109,13 +110,23 @@ def notify():
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
     now, publish_at = dates()
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
+        send_at = datetime.combine(now.date(), time(19), KST)
+        wait_seconds = (send_at - now).total_seconds()
+        if wait_seconds > 8 * 60:
+            raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
+        if wait_seconds > 0:
+            sleep(wait_seconds)
+        now, publish_at = dates()
+        if now < send_at:
+            raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
     if review["day"] != now.date().isoformat() or now >= publish_at - timedelta(minutes=3):
         raise RuntimeError("The approval window has closed.")
     key = f'{review["day"]}:{review["run"]}:{hashlib.sha256(raw).hexdigest()[:24]}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     discord(
-        f'**{review["titles"][0]}**\n{review["day"]} 시안 · 한국 시간 19:57까지 승인 · {destinations} 20:00 공개 예정'
+        f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · 19:57까지 승인 · {destinations} 20:00 공개 예정'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
             {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": "approve:" + key},
