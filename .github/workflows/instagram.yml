@@ -1,6 +1,8 @@
 name: Publish and verify Instagram Reels
 
 on:
+  repository_dispatch:
+    types: [puzzlejam-instagram-release]
   schedule:
     - cron: '57 19 * * *' # Wait until 20:00 before publishing
       timezone: 'Asia/Seoul'
@@ -44,5 +46,5 @@ jobs:
         run: python -c 'import datetime as d, time; now=d.datetime.now(d.timezone.utc); target=now.replace(hour=11,minute=0,second=0,microsecond=0); time.sleep(min(240,max(0,(target-now).total_seconds())))'
       - if: github.event_name == 'workflow_dispatch' && inputs.operation == 'verify'
         run: python instagram.py verify
-      - if: github.event_name == 'schedule' || inputs.operation == 'follow-up'
+      - if: github.event_name == 'repository_dispatch' || github.event_name == 'schedule' || inputs.operation == 'follow-up'
         run: python instagram.py follow-up
