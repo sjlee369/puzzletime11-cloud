@@ -22,6 +22,7 @@ BUILD = ROOT / "build"
 TARGET_CHANNEL = "UCXlCv5U9bn5wVJ6VoHJ_fvA"
 LOG_BRANCH = "publish-log"
 STATE_ARTIFACT = "puzzlejam-publication-state"
+YOUTUBE_TITLE_HASHTAGS = "#shorts #착시 #신기한영상"
 
 
 def dates():
@@ -80,17 +81,21 @@ def prepare():
         credit = ""
     video = render(plan, BUILD, music)
     reel = render_reel(video, plan, BUILD)
-    description = plan["description"] + ("\n\n" + credit if credit else "")
+    description = plan["description"]
+    youtube_description = description + (f"\n\n{credit} (발췌·편집)" if credit else "")
+    instagram_description = description + (
+        f"\n\n{credit}\n일부 구간을 편집해 나레이션과 믹싱했습니다." if credit else ""
+    )
     manifest = {
         "day": now.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
-        "titles": plan["title_candidates"],
-        "description": description,
+        "titles": [f"{title} {YOUTUBE_TITLE_HASHTAGS}" for title in plan["title_candidates"]],
+        "description": youtube_description,
         "comment": plan["youtube_comment"],
         "video_sha256": file_hash(video),
         "reel_sha256": file_hash(reel),
-        "instagram_caption": f'{plan["title"]}\n\n' + description,
+        "instagram_caption": f'{plan["title"]}\n\n' + instagram_description,
         "instagram_comment": plan["instagram_comment"],
         "music": track,
     }

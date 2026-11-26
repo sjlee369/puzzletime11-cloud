@@ -17,6 +17,8 @@ WIDTH, HEIGHT, FPS, DURATION = 1080, 1920, 30, 20
 TILE_TOP, TILE_HEIGHT = 385, 915
 CENTER_X, CENTER_Y = 520, 451
 PERIOD = 150
+VOICE_OFFSETS = (.24, 4.40, 8.85, 13.60)
+VOICE_SLOTS = (2.85, 3.9, 3.9, 2.2)
 OBJECTS = (
     ("강아지", None, "dog"),
     ("사람", None, "human"),
@@ -96,8 +98,10 @@ def episode(day):
         "instagram_comment": INSTAGRAM_COMMENT,
         "description": "금빛 점이 내 앞을 지나간다고 생각했다가, 이번엔 뒤로 돈다고 상상해 보세요. "
                        "회전 방향이 달라 보였나요?\n\n#퍼즐잠깐 #착시 #회전착시 #쇼츠",
-        "speech": [first, "금빛 점이 내 앞을 지난다고 생각해 보세요.",
-                   "이번엔 뒤로 지난다고 상상해 보세요.", "방향이 바뀌어 보였나요?"],
+        "speech": [first, "금빛 점이 내 앞으로 지나간다고 생각해 봐요.",
+                   "이번엔 같은 점이 뒤로 지나간다고 생각해 봐요.", "방향이 바뀌어 보였나요?"],
+        "hints": (("금빛 점이 ", "앞으로", " 지나간다고 생각해 봐요"),
+                  ("같은 점이 ", "뒤로", " 지나간다고 생각해 봐요")),
     }
 
 
@@ -304,10 +308,11 @@ def tile(cloud, phase):
     xyz, colors, radius, marker, kind = cloud
     angle = (phase % PERIOD) / PERIOD * tau + .55
     cosine, sine = cos(angle), sin(angle)
+    elevation = .23 if kind in ("human", "cat") else .29
 
     def project(x, y, z):
         depth = z * cosine - x * sine
-        return CENTER_X + 1.23 * (x * cosine + z * sine), CENTER_Y + 1.23 * y + .29 * depth, depth
+        return CENTER_X + 1.23 * (x * cosine + z * sine), CENTER_Y + 1.23 * y + elevation * depth, depth
 
     screen_x, screen_y, depth = project(*xyz.T)
     column, row = screen_x.astype(np.int32), screen_y.astype(np.int32)
@@ -344,14 +349,21 @@ def graphics(plan, times, durations):
     draw.text((125, 224), "생각만으로", font=font(88), fill="#F6F8FC", anchor="lt")
     draw.text((130, 334), "회전 방향을 바꿀 수 있나요?", font=font(56), fill=plan["color"], anchor="lt")
     cards = [(0, DURATION, bg)]
-    captions = [
-        (start, min(15.9, start + duration + .27), phrase)
-        for start, duration, phrase in zip(times, durations, plan["speech"])
-    ]
     face = font(49)
-    for start, end, phrase in captions:
+    for index, (start, duration, phrase) in enumerate(zip(times, durations, plan["speech"])):
+        end = min(15.9, start + duration + .27)
         image = bg.copy()
         d = ImageDraw.Draw(image)
+        if index in (1, 2):
+            before, focus, after = plan["hints"][index - 1]
+            first_line = before + focus
+            left = CENTER_X - d.textlength(first_line, font=face) / 2
+            d.text((left, 1332), before, font=face, fill="#F9FAFD", anchor="lt")
+            d.text((left + d.textlength(before, font=face), 1332), focus,
+                   font=face, fill="#FFD484", anchor="lt")
+            d.text((CENTER_X, 1397), after.strip(), font=face, fill="#F9FAFD", anchor="mt")
+            cards.append((start, min(15.9, times[index + 1] - .35), image))
+            continue
         if "\n" not in phrase and d.textlength(phrase, font=face) > 780:
             words = phrase.split()
             mid = min(range(1, len(words)), key=lambda x: abs(
@@ -380,8 +392,7 @@ def render(plan, run_dir, music=None):
     from imageio_ffmpeg import get_ffmpeg_exe
 
     voice_paths, durations = synthesize(plan["speech"], run_dir)
-    offsets = (.28, 3.40, 7.90, 12.35)
-    voice_slots = (2.85, 4.0, 4.0, 3.25)
+    offsets, voice_slots = VOICE_OFFSETS, VOICE_SLOTS
     filters, caption_durations = [], []
     for index, (offset, duration, slot) in enumerate(zip(offsets, durations, voice_slots)):
         speed = max(1, duration / slot)

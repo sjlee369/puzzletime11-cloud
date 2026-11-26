@@ -56,9 +56,17 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
    ```
 
 3. [Google AI Studio](https://aistudio.google.com/apikey)에서 Gemini API 키를 발급해 GitHub에 등록합니다. Actions의 **Verify Puzzlejam connections**에서 `youtube`를 선택하면 GitHub에서 로그인 갱신과 채널 ID를 확인합니다.
-4. `soundtrack.py`가 한국 시간 날짜에 따라 Airport Lounge, Local Forecast - Slower, George Street Shuffle을 돌려 씁니다. 세 곡은 Kevin MacLeod의 CC BY 4.0 음원이며, `assets/`에는 이 템플릿용으로 자른 구간을 보관합니다. YouTube 설명과 Instagram 캡션에 제목, 작곡가, 원곡 및 라이선스 링크, 편집 여부가 포함됩니다. 두 파일 모두 나레이션과 배경음이 믹싱되어 있습니다.
+4. `soundtrack.py`가 한국 시간 날짜에 따라 Airport Lounge, Local Forecast - Slower, George Street Shuffle을 돌려 씁니다. 세 곡은 Kevin MacLeod의 CC BY 4.0 음원이며, `assets/`에는 이 템플릿용으로 자른 구간을 보관합니다. YouTube 설명에는 곡명, 작곡가, 원곡과 라이선스 링크에 `발췌·편집`을 붙입니다. YouTube 제목의 이모지 후보 모두에 `#shorts #착시 #신기한영상`을 붙입니다.
 
 `oauth-site/`에 OAuth 앱의 홈페이지와 개인정보처리방침이 있습니다. 두 페이지를 같은 호스트에 배포하고 Google Auth Platform의 브랜딩에 URL을 등록합니다. 도메인 소유권 확인이 요구되면 Google Search Console에서 프로젝트 소유자 계정으로 확인합니다. [Google 브랜딩 요구 사항](https://developers.google.com/identity/verification/authentication-verification)
+
+### 회전 착시 연출 기준
+
+YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query=%EC%83%9D%EA%B0%81%EB%A7%8C%EC%9C%BC%EB%A1%9C+%ED%9A%8C%EC%A0%84) 검색에서 중복을 뺀 결과 100개의 제목을 비교했습니다. 그중 12개의 화면을 확인했습니다. [의자](https://www.youtube.com/shorts/GjQzOeSIH4E)는 색을 입힌 좌판으로 형태가 빨리 읽히고, [찻잔](https://www.youtube.com/shorts/yAxrZIaCZAk)과 [큐브](https://www.youtube.com/shorts/Sca-Oc5Zci0)는 접시와 모서리처럼 찾기 쉬운 부분에 시선을 유도합니다. [풍선](https://www.youtube.com/shorts/riUOYBddYGk)처럼 아는 물체와 [점군](https://www.youtube.com/shorts/6P85yd7dL9M)처럼 추상적인 소재를 번갈아 활용할 수 있습니다.
+
+- 첫 프레임부터 회전하는 물체와 짧은 질문을 보여줍니다. 물체에는 흰 점을 주로 쓰고, 포인트 색은 특징을 읽는 데 쓰입니다.
+- 약 4초 뒤 물체에 붙은 금빛 점을 따라가도록 안내합니다. 다음 자막은 같은 점의 깊이를 반대로 상상하게 합니다. `앞으로`와 `뒤로`를 한 번씩 강조하고 자막은 물체 아래에 둡니다.
+- 카메라 높이는 형체에 맞추고 회전축과 속도는 재생 중 고정합니다. 마지막 구독 또는 팔로우 안내가 사라진 뒤 첫 화면과 이어지도록 회전 주기를 맞춥니다.
 
 ## 4. 시안 확인과 매일 실행
 

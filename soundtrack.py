@@ -17,7 +17,6 @@ def soundtrack(day, assets):
     credit = (
         f'음악 · "{title}" — Kevin MacLeod (Incompetech)\n'
         f"https://incompetech.com/music/royalty-free/index.html?isrc={isrc}\n"
-        f"CC BY 4.0 · {LICENSE}\n"
-        "일부 구간을 편집해 나레이션과 믹싱했습니다."
+        f"CC BY 4.0 · {LICENSE}"
     )
     return path, title, credit
