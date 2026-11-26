@@ -46,8 +46,13 @@ YOUTUBE_COMMENT = "방향이 바뀌었나요? 바꾸시는데 성공했다면 �
 INSTAGRAM_COMMENT = YOUTUBE_COMMENT + ". 다음 착시도 보고 싶다면 팔로우해 주세요!"
 
 def font(size, bold=True):
+    bundled = Path(__file__).resolve().parent / "assets" / (
+        "NanumGothic-Bold.ttf" if bold else "NanumGothic-Regular.ttf"
+    )
     linux = Path("/usr/share/fonts/truetype/nanum")
-    if linux.is_dir():
+    if bundled.is_file():
+        path = bundled
+    elif linux.is_dir():
         path = linux / ("NanumGothicBold.ttf" if bold else "NanumGothic.ttf")
     else:
         path = Path("C:/Windows/Fonts") / ("malgunbd.ttf" if bold else "malgun.ttf")
