@@ -2,8 +2,10 @@ name: Publish and verify Instagram Reels
 
 on:
   schedule:
-    - cron: '57 10 * * *' # KST 19:57, with a short wait to 20:00
-    - cron: '5,19,37 11 * * *' # KST 20:05, 20:19, 20:37
+    - cron: '57 19 * * *' # Wait until 20:00 before publishing
+      timezone: 'Asia/Seoul'
+    - cron: '5,19,37 20 * * *'
+      timezone: 'Asia/Seoul'
   workflow_dispatch:
     inputs:
       operation:
@@ -38,7 +40,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install 'requests>=2.32,<3'
-      - if: github.event_name == 'schedule' && github.event.schedule == '57 10 * * *'
+      - if: github.event_name == 'schedule' && github.event.schedule == '57 19 * * *'
         run: python -c 'import datetime as d, time; now=d.datetime.now(d.timezone.utc); target=now.replace(hour=11,minute=0,second=0,microsecond=0); time.sleep(min(240,max(0,(target-now).total_seconds())))'
       - if: github.event_name == 'workflow_dispatch' && inputs.operation == 'verify'
         run: python instagram.py verify

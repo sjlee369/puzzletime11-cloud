@@ -2,7 +2,8 @@ name: Check YouTube publication and add comment
 
 on:
   schedule:
-    - cron: '7,25,45 11 * * *' # KST 20:07, 20:25, 20:45
+    - cron: '7,25,45 20 * * *'
+      timezone: 'Asia/Seoul'
   workflow_dispatch:
 
 permissions:
