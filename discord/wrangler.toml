@@ -2,3 +2,7 @@ name = "puzzlejam-discord-approval"
 main = "worker.mjs"
 compatibility_date = "2025-10-01"
 workers_dev = true
+
+[triggers]
+# 20:00 and 20:10 in Asia/Seoul. Cloudflare cron expressions use UTC.
+crons = ["0,10 11 * * *"]

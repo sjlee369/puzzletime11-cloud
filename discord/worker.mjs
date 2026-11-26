@@ -29,6 +29,21 @@ function approvalOpen(day, check) {
   return new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) === day && (check || now < deadline);
 }
 
+async function dispatchToGitHub(env, eventType, payload) {
+  const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "puzzlejam-discord-approval",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    body: JSON.stringify({ event_type: eventType, client_payload: payload }),
+  });
+  if (!response.ok) throw new Error(`GitHub dispatch ${eventType} failed with HTTP ${response.status}`);
+}
+
 async function dispatch(env, event, payload, check) {
   let message = check ? "GitHub에 테스트 요청을 보냈어요. 연결 결과는 이 채널에 표시됩니다."
     : "GitHub에 승인 요청을 전달했어요. YouTube 예약이 확인되면 이 채널에 알려드릴게요.";
@@ -41,21 +56,7 @@ async function dispatch(env, event, payload, check) {
     const bytes = encoder.encode(fields.join("|"));
     const proof = Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", secret, bytes)),
       (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/dispatches`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "User-Agent": "puzzlejam-discord-approval",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      body: JSON.stringify({
-        event_type: check ? "puzzlejam-approval-check" : "puzzlejam-approved",
-        client_payload: { ...payload, proof },
-      }),
-    });
-    if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
+    await dispatchToGitHub(env, check ? "puzzlejam-approval-check" : "puzzlejam-approved", { ...payload, proof });
   } catch (error) {
     console.error(error.name, "Discord approval dispatch failed");
     message = check ? "GitHub에 테스트 요청을 보내지 못했어요. 연결 설정을 확인해 주세요."
@@ -70,6 +71,10 @@ async function dispatch(env, event, payload, check) {
 }
 
 export default {
+  async scheduled(_controller, env) {
+    await dispatchToGitHub(env, "puzzlejam-instagram-release");
+  },
+
   async fetch(request, env, context) {
     if (new URL(request.url).pathname !== "/interactions") return new Response(null, { status: 404 });
     if (request.method !== "POST") return new Response(null, { status: 405 });
