@@ -9,6 +9,7 @@ import wave
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+import dog_model
 
 MODEL = 'gemini-3.8-flash-tts'
 
@@ -163,30 +164,7 @@ def tube(rng, start, end, radii, count):
 
 def familiar_points(kind, rng):
     # Each body has its own silhouette and a marker fixed to the main ellipsoid.
-    if kind == "dog":
-        body = ((-35, 27, 0), (147, 89, 73))
-        parts = [
-            (*body, 4800), ((119, -74, 0), (65, 85, 58), 2800),
-            ((185, -62, 0), (63, 42, 42), 1900),
-            ((238, -69, 0), (19, 23, 25), 550),
-            ((-121, 88, 0), (57, 62, 64), 1250),
-        ]
-        limbs = [
-            ((-169, 5, 0), (-234, -43, 0), (31, 22), 740),
-            ((-234, -43, 0), (-265, -112, 13), (22, 7), 580),
-        ]
-        for z in (-48, 48):
-            parts += [
-                ((95, -63, z), (32, 62, 16), 1150),
-                ((166, -99, z), (10, 11, 9), 140),
-                ((97, 205, z), (30, 20, 26), 430),
-                ((-95, 205, z), (30, 20, 27), 430),
-            ]
-            limbs += [
-                ((75, 78, z), (84, 203, z), (27, 19), 880),
-                ((-123, 84, z), (-108, 203, z), (32, 19), 910),
-            ]
-    elif kind == "cat":
+    if kind == "cat":
         body = ((-53, 68, 0), (106, 140, 77))
         parts = [
             (*body, 4800), ((71, -113, 0), (86, 69, 66), 3200),
@@ -300,6 +278,8 @@ def points(plan):
     kind = plan["detail"]
     if plan["profile"] is not None:
         xyz, marker = profile_points(plan, rng)
+    elif kind == "dog":
+        xyz, marker = dog_model.surface(rng)
     elif kind == "ribbon":
         xyz, marker = ribbon_points(rng)
     else:
@@ -313,11 +293,15 @@ def points(plan):
     radii[spark] += .8
     luminance[spark] += .25
     rgb = ((white + (accent - white) * tint) * luminance).astype(np.float32)
-    return xyz, rgb, radii, marker
+    if kind == "dog":
+        dog_model.finish(xyz, rgb)
+        xyz = xyz * dog_model.SCALE + dog_model.OFFSET
+        marker = marker * dog_model.SCALE + dog_model.OFFSET
+    return xyz, rgb, radii, marker, kind
 
 
 def tile(cloud, phase):
-    xyz, colors, radius, marker = cloud
+    xyz, colors, radius, marker, kind = cloud
     angle = (phase % PERIOD) / PERIOD * tau + .55
     cosine, sine = cos(angle), sin(angle)
 
@@ -335,6 +319,8 @@ def tile(cloud, phase):
         np.add.at(field, (row + oy, column + ox), colors * (strength * light)[:, None])
     raw = Image.fromarray(np.minimum(255, field).astype(np.uint8))
     layer = ImageChops.add(raw, raw.filter(ImageFilter.GaussianBlur(8)))
+    if kind == "dog":
+        layer = dog_model.face(layer, project, cosine)
     bx, by, depth = project(*marker)
     intensity = .74 + .26 * np.clip(.5 + depth / 410, 0, 1)
     pulse = 1 + .10 * cos(2 * angle)
