@@ -37,10 +37,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - if: steps.window.outputs.open == '1'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-nanum
-          python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt
       - if: steps.window.outputs.open == '1'
         run: python pipeline.py prepare
         env:
