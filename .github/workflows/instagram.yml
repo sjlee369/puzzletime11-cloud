@@ -29,7 +29,7 @@ jobs:
   instagram:
     if: (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') || vars.PUZZLEJAM_INSTAGRAM_ENABLED == '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 9
     env:
       GH_TOKEN: ${{ github.token }}
       INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
