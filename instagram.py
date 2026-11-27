@@ -4,6 +4,7 @@ from datetime import date, datetime
 import os
 import re
 import sys
+from time import sleep
 from urllib.parse import urlparse
 
 import requests
@@ -75,6 +76,7 @@ def stage():
         raise RuntimeError("The Reels file does not match the approved preview.")
     target = account()
     day = review["day"]
+    late = review.get("late") is True
     init_log()
     record, sha = read_log(day, directory=LOG_DIR)
     if record:
@@ -84,7 +86,7 @@ def stage():
             print(f"Instagram review already recorded ({record['state']}).")
             return
     else:
-        if datetime.now(KST) >= publish_at:
+        if not late and datetime.now(KST) >= publish_at:
             raise RuntimeError("The Reels staging window has closed.")
         response = api("POST", f"{target}/media", action="create Reel container", json={
             "media_type": "REELS", "upload_type": "resumable",
@@ -114,7 +116,8 @@ def stage():
             raise RuntimeError("Instagram did not acknowledge the video upload.")
     record["state"] = "staged"
     save(day, record, sha)
-    discord(f'인스타그램 릴스 접수 · {record["title"]} · 20:00 이후 공개 예정')
+    timing = "처리 완료 후 공개" if late else "20:00 이후 공개 예정"
+    discord(f'인스타그램 릴스 접수 · {record["title"]} · {timing}')
 
 
 def find_published(target, day, caption):
@@ -147,20 +150,25 @@ def add_comment(media_id, message):
     object_id(result.get("id"))
 
 
-def follow_up():
+def follow_up(*, wait_for_processing=False):
     now, publish_at = dates()
     if now < publish_at:
         print("The scheduled Instagram public time has not arrived.")
         return
     day = now.date().isoformat()
     record, sha = read_log(day, directory=LOG_DIR)
-    if not record or record["state"] == "commented":
+    if not record or record["state"] in {"upload_pending", "commented"}:
         print("No approved Reel is waiting for publication.")
         return
 
     target = account()
     if not record.get("media_id"):
         state = container_status(record["container"])
+        for _ in range(18 if wait_for_processing else 0):
+            if state != "IN_PROGRESS":
+                break
+            sleep(5)
+            state = container_status(record["container"])
         if state == "PUBLISHED":
             media_id = find_published(target, day, record["caption"])
         elif state == "FINISHED":
@@ -189,7 +197,8 @@ def follow_up():
 
 
 if __name__ == "__main__":
-    operations = {"stage": stage, "follow-up": follow_up, "verify": verify}
+    operations = {"stage": stage, "follow-up": follow_up, "verify": verify,
+                  "follow-up-late": lambda: follow_up(wait_for_processing=True)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=operations)
     try:

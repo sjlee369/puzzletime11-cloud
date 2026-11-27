@@ -39,11 +39,14 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def discord(content, buttons=None, attachment=None):
+def discord(content, buttons=None, attachment=None, notify_user=None):
     import requests
 
     channel = os.environ["DISCORD_CHANNEL_ID"]
     payload = {"content": content, "allowed_mentions": {"parse": []}}
+    if notify_user and re.fullmatch(r"[0-9]{16,22}", notify_user):
+        payload["content"] = f"<@{notify_user}> " + content
+        payload["allowed_mentions"]["users"] = [notify_user]
     if buttons:
         payload["components"] = [{"type": 1, "components": buttons}]
     kwargs = {"json": payload}
@@ -61,6 +64,8 @@ def discord(content, buttons=None, attachment=None):
         )
     if not response.ok:
         raise RuntimeError(f"Discord message failed with HTTP {response.status_code}.")
+    if attachment:
+        print(f"Discord accepted the preview attachment (message {response.json()['id']}).")
 
 
 def prepare():
@@ -69,7 +74,10 @@ def prepare():
     from soundtrack import soundtrack
 
     now, publish_at = dates()
-    if now >= publish_at - timedelta(minutes=3):
+    late = os.getenv("LATE_PREVIEW") == "1"
+    if late and (now < publish_at or now.hour == 23 and now.minute >= 55):
+        raise RuntimeError("A late preview can be sent between 20:00 and 23:55 KST.")
+    if not late and now >= publish_at - timedelta(minutes=3):
         raise RuntimeError("Today's review deadline has passed.")
     BUILD.mkdir(exist_ok=True)
     plan = episode(now.date())
@@ -94,6 +102,8 @@ def prepare():
         "instagram_comment": plan["instagram_comment"],
         "music": track,
     }
+    if late:
+        manifest["late"] = True
     (BUILD / "review.json").write_bytes(json_bytes(manifest))
     preview = BUILD / "discord-preview.mp4"
     subprocess.run([
@@ -110,7 +120,8 @@ def notify():
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
     now, publish_at = dates()
-    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
+    late = review.get("late") is True
+    if os.getenv("GITHUB_EVENT_NAME") in {"schedule", "repository_dispatch"}:
         send_at = datetime.combine(now.date(), time(19), KST)
         wait_seconds = (send_at - now).total_seconds()
         if wait_seconds > 8 * 60:
@@ -120,20 +131,56 @@ def notify():
         now, publish_at = dates()
         if now < send_at:
             raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
-    if review["day"] != now.date().isoformat() or now >= publish_at - timedelta(minutes=3):
+    if (review["day"] != now.date().isoformat()
+            or (late and (now < publish_at or now.hour == 23 and now.minute >= 55))
+            or (not late and now >= publish_at - timedelta(minutes=3))):
         raise RuntimeError("The approval window has closed.")
     key = f'{review["day"]}:{review["run"]}:{hashlib.sha256(raw).hexdigest()[:24]}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
+    timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
+              f"19:57까지 승인 · {destinations} 20:00 공개 예정")
+    action = "approve-late" if late else "approve"
     discord(
-        f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · 19:57까지 승인 · {destinations} 20:00 공개 예정'
+        f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
-            {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": "approve:" + key},
+            {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": action + ":" + key},
             {"type": 2, "style": 5, "label": "GitHub 원본", "url": f'{repo_url}/actions/runs/{review["run"]}'},
         ],
-        BUILD / "discord-preview.mp4",
+        BUILD / "discord-preview.mp4", notify_user=os.getenv("DISCORD_APPROVER_ID"),
     )
+
+
+def preview_window():
+    now, publish_at = dates()
+    manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    late = manual and os.getenv("LATE_PREVIEW") == "1"
+    send_at = datetime.combine(now.date(), time(19), KST)
+    if late:
+        open_now = publish_at <= now < datetime.combine(now.date(), time(23, 55), KST)
+    else:
+        open_now = (manual or now >= send_at - timedelta(minutes=8)) and now < publish_at - timedelta(minutes=3)
+    if not open_now:
+        print(f"::notice::Preview skipped at {now:%H:%M} KST because its delivery window is closed.")
+        return
+    if not manual:
+        start = datetime.combine(now.date(), time(), KST).astimezone(timezone.utc)
+        end = start + timedelta(days=1)
+        created = f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
+        response = github("GET", "actions/workflows/prepare.yml/runs",
+                          params={"branch": "main", "created": created, "status": "completed", "per_page": 50})
+        response.raise_for_status()
+        for run in response.json()["workflow_runs"]:
+            response = github("GET", f'actions/runs/{run["id"]}/jobs')
+            response.raise_for_status()
+            if any(step["name"] in {"Send preview to Discord", "Run python pipeline.py notify"}
+                   and step["conclusion"] == "success"
+                   for job in response.json()["jobs"] for step in job.get("steps", [])):
+                print("A preview has already been delivered today.")
+                return
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write("open=1\n")
 
 
 def send_approval_check():
@@ -147,8 +194,9 @@ def send_approval_check():
 
 def approval(*, check=False):
     document = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-    kind = "puzzlejam-approval-check" if check else "puzzlejam-approved"
-    if document.get("action") != kind:
+    kind = document.get("action")
+    late = not check and kind == "puzzlejam-approved-late"
+    if not late and kind != ("puzzlejam-approval-check" if check else "puzzlejam-approved"):
         raise RuntimeError("Unexpected GitHub approval event type.")
     event = document["client_payload"]
     patterns = {
@@ -161,6 +209,8 @@ def approval(*, check=False):
     fields = [event[key] for key in keys]
     if check:
         fields.insert(0, "check")
+    if late:
+        fields.insert(0, "late")
     canonical = "|".join(fields).encode()
     expected = hmac.new(os.environ["APPROVAL_SIGNING_KEY"].encode(), canonical, "sha256").hexdigest()
     proof = event.get("proof")
@@ -169,8 +219,10 @@ def approval(*, check=False):
     if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
         raise RuntimeError("Unexpected Discord approver.")
     now, publish_at = dates()
-    if event["day"] != now.date().isoformat() or (not check and now >= publish_at - timedelta(minutes=3)):
+    deadline = datetime.combine(now.date(), time(23, 55), KST) if late else publish_at - timedelta(minutes=3)
+    if event["day"] != now.date().isoformat() or (not check and now >= deadline) or (late and now < publish_at):
         raise RuntimeError("Today's approval deadline has passed.")
+    event["late"] = late
     return event, publish_at
 
 
@@ -293,6 +345,8 @@ def approved_review():
         event["day"], event["run"], event["fingerprint"],
     ) or file_hash(video) != review["video_sha256"] or review["publish_at"] != publish_at.isoformat():
         raise RuntimeError("The video or metadata does not match the approved preview.")
+    if (review.get("late") is True) != event["late"]:
+        raise RuntimeError("The approval does not match the preview publication mode.")
     return review, publish_at, hashlib.sha256(raw).hexdigest()
 
 
@@ -300,16 +354,17 @@ def publish():
     review, publish_at, full_hash = approved_review()
     video = BUILD / "review.mp4"
     day = review["day"]
+    late = review.get("late") is True
     service = youtube()
     init_log()
     log, sha = read_log(day)
     if not log:
         log = {"state": "uploading", "review_sha256": full_hash,
                "publication_run": os.environ["GITHUB_RUN_ID"], "comment": review["comment"]}
-        if datetime.now(KST) >= publish_at - timedelta(minutes=3):
+        if not late and datetime.now(KST) >= publish_at - timedelta(minutes=3):
             raise RuntimeError("Upload did not start before the deadline.")
         sha = write_log(day, log)
-        video_id, title = upload_private(service, video, review, publish_at)
+        video_id, title = upload_private(service, video, review, None if late else publish_at)
         (BUILD / "publication-state.json").write_bytes(json_bytes({
             "day": day, "review_sha256": full_hash, "video_id": video_id,
         }))
@@ -326,6 +381,18 @@ def publish():
     if not status:
         raise RuntimeError("YouTube could not locate the previously uploaded private video.")
     status = status[0]["status"]
+    if late:
+        if status.get("privacyStatus") == "private":
+            status = service.videos().update(part="status", body={"id": video_id, "status": {
+                "privacyStatus": "public", "selfDeclaredMadeForKids": False,
+            }}).execute().get("status", {})
+        if status.get("privacyStatus") != "public":
+            raise RuntimeError("YouTube did not confirm that the approved late upload was made public.")
+        log["state"] = "published"
+        write_log(day, log, sha)
+        discord(f"YouTube 공개 확인 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
+        follow_up(video_id=video_id)
+        return
     if not schedule_matches(status, publish_at):
         if status.get("privacyStatus") != "private":
             raise RuntimeError("Only the private, approved upload can be scheduled.")
@@ -438,7 +505,7 @@ def recover_youtube():
     discord(f"YouTube 공개 복구 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
 
 
-def follow_up():
+def follow_up(*, video_id=None):
     now, publish_at = dates()
     if now < publish_at:
         print("The scheduled public time has not arrived.")
@@ -451,7 +518,7 @@ def follow_up():
         print("No pending public video for this day.")
         return
     service = youtube()
-    video_id = published_video(day, log)
+    video_id = video_id or published_video(day, log)
     info = service.videos().list(part="status", id=video_id).execute()["items"]
     if not info or info[0]["status"]["privacyStatus"] != "public":
         raise RuntimeError("Video is not public yet. The next follow-up can check again.")
@@ -477,7 +544,7 @@ def follow_up():
 
 
 if __name__ == "__main__":
-    operations = {"prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
+    operations = {"preview-window": preview_window, "prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
                   "recover-youtube": recover_youtube,
                   "follow-up": follow_up, "verify-youtube": verify_youtube,
                   "send-approval-check": send_approval_check, "confirm-approval-check": confirm_approval_check}
