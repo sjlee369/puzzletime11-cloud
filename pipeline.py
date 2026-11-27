@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 from time import sleep
@@ -22,6 +23,7 @@ BUILD = ROOT / "build"
 TARGET_CHANNEL = "UCXlCv5U9bn5wVJ6VoHJ_fvA"
 LOG_BRANCH = "publish-log"
 STATE_ARTIFACT = "puzzlejam-publication-state"
+REVISED_PREVIEW_LOG = "revised-preview"
 YOUTUBE_TITLE_HASHTAGS = "#shorts #착시 #신기한영상"
 
 
@@ -69,7 +71,6 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
 
 
 def prepare():
-    from imageio_ffmpeg import get_ffmpeg_exe
     from render_short import episode, render, render_reel
     from soundtrack import soundtrack
 
@@ -88,6 +89,38 @@ def prepare():
         music = track = None
     video = render(plan, BUILD, music)
     reel = render_reel(video, plan, BUILD)
+    package_preview(plan, now, publish_at, video, reel, track, late=late)
+
+
+def prepare_edit():
+    from imageio_ffmpeg import get_ffmpeg_exe
+    from render_short import episode
+    from soundtrack import soundtrack
+
+    now, publish_at = dates()
+    late = now >= publish_at
+    if (not late and now >= publish_at - timedelta(minutes=3)) or now >= late_deadline(now):
+        raise RuntimeError("The review window is closed.")
+    BUILD.mkdir(exist_ok=True)
+    files = [BUILD / name for name in ("review.mp4", "reel.mp4")]
+    for file in files:
+        source = ROOT / "edit-source" / "review-edits" / file.name
+        if not 100_000 <= source.stat().st_size <= 25 * 1024 * 1024:
+            raise RuntimeError(f"{source.name} is not a usable review MP4 size.")
+        subprocess.run([get_ffmpeg_exe(), "-v", "error", "-i", str(source),
+                        "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
+        shutil.copyfile(source, file)
+    _, track = soundtrack(now.date(), ROOT / "assets")
+    package_preview(episode(now.date()), now, publish_at, *files, track, late=late, revised=True)
+
+
+def late_deadline(now):
+    return datetime.combine(now.date(), time(23, 55), KST)
+
+
+def package_preview(plan, now, publish_at, video, reel, track, *, late=False, revised=False):
+    from imageio_ffmpeg import get_ffmpeg_exe
+
     description = plan["description"]
     manifest = {
         "day": now.date().isoformat(),
@@ -104,6 +137,8 @@ def prepare():
     }
     if late:
         manifest["late"] = True
+    if revised:
+        manifest["revised"] = True
     (BUILD / "review.json").write_bytes(json_bytes(manifest))
     preview = BUILD / "discord-preview.mp4"
     subprocess.run([
@@ -121,6 +156,7 @@ def notify():
     review = json.loads(raw)
     now, publish_at = dates()
     late = review.get("late") is True
+    revised = review.get("revised") is True
     if os.getenv("GITHUB_EVENT_NAME") in {"schedule", "repository_dispatch"}:
         send_at = datetime.combine(now.date(), time(19), KST)
         wait_seconds = (send_at - now).total_seconds()
@@ -132,17 +168,28 @@ def notify():
         if now < send_at:
             raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
     if (review["day"] != now.date().isoformat()
-            or (late and (now < publish_at or now.hour == 23 and now.minute >= 55))
+            or (late and (now < publish_at or now >= late_deadline(now)))
             or (not late and now >= publish_at - timedelta(minutes=3))):
         raise RuntimeError("The approval window has closed.")
-    key = f'{review["day"]}:{review["run"]}:{hashlib.sha256(raw).hexdigest()[:24]}'
+    fingerprint = hashlib.sha256(raw).hexdigest()[:24]
+    day = review["day"]
+    key = f'{day}:{review["run"]}:{fingerprint}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
               f"19:57까지 승인 · {destinations} 20:00 공개 예정")
     action = "approve-late" if late else "approve"
+    if revised:
+        init_log()
+        if read_log(day)[0] or read_log(day, directory="instagram-log")[0]:
+            raise RuntimeError("A previous preview has already entered publication. The revised edit was not sent.")
+        prior, sha = read_log(day, directory=REVISED_PREVIEW_LOG)
+        revision = {"state": "active", "run": review["run"], "fingerprint": fingerprint}
+        if prior != revision:
+            write_log(day, revision, sha, directory=REVISED_PREVIEW_LOG)
     discord(
-        f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
+        ("**자막 개선 수정본**\n" if revised else "")
+        + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
             {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": action + ":" + key},
@@ -150,6 +197,16 @@ def notify():
         ],
         BUILD / "discord-preview.mp4", notify_user=os.getenv("DISCORD_APPROVER_ID"),
     )
+    old = os.getenv("REVISION_ORIGINAL_MESSAGE", "")
+    if revised and re.fullmatch(r"[0-9]{16,22}", old):
+        import requests
+
+        channel = os.environ["DISCORD_CHANNEL_ID"]
+        result = requests.patch(f"https://discord.com/api/v10/channels/{channel}/messages/{old}",
+                                headers={"Authorization": "Bot " + os.environ["DISCORD_BOT_TOKEN"]},
+                                json={"components": [], "allowed_mentions": {"parse": []}}, timeout=20)
+        if not result.ok:
+            print(f"::warning::The original button could not be removed (HTTP {result.status_code}).")
 
 
 def preview_window():
@@ -158,7 +215,7 @@ def preview_window():
     late = manual and os.getenv("LATE_PREVIEW") == "1"
     send_at = datetime.combine(now.date(), time(19), KST)
     if late:
-        open_now = publish_at <= now < datetime.combine(now.date(), time(23, 55), KST)
+        open_now = publish_at <= now < late_deadline(now)
     else:
         open_now = (manual or now >= send_at - timedelta(minutes=8)) and now < publish_at - timedelta(minutes=3)
     if not open_now:
@@ -219,7 +276,7 @@ def approval(*, check=False):
     if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
         raise RuntimeError("Unexpected Discord approver.")
     now, publish_at = dates()
-    deadline = datetime.combine(now.date(), time(23, 55), KST) if late else publish_at - timedelta(minutes=3)
+    deadline = late_deadline(now) if late else publish_at - timedelta(minutes=3)
     if event["day"] != now.date().isoformat() or (not check and now >= deadline) or (late and now < publish_at):
         raise RuntimeError("Today's approval deadline has passed.")
     event["late"] = late
@@ -347,6 +404,11 @@ def approved_review():
         raise RuntimeError("The video or metadata does not match the approved preview.")
     if (review.get("late") is True) != event["late"]:
         raise RuntimeError("The approval does not match the preview publication mode.")
+    active_revision, _ = read_log(review["day"], directory=REVISED_PREVIEW_LOG)
+    if active_revision and (active_revision.get("run"), active_revision.get("fingerprint")) != (
+        event["run"], event["fingerprint"],
+    ):
+        raise RuntimeError("This preview was replaced. Use the newest preview in Discord.")
     return review, publish_at, hashlib.sha256(raw).hexdigest()
 
 
@@ -544,7 +606,8 @@ def follow_up(*, video_id=None):
 
 
 if __name__ == "__main__":
-    operations = {"preview-window": preview_window, "prepare": prepare, "notify": notify, "authorize": approval, "publish": publish,
+    operations = {"preview-window": preview_window, "prepare": prepare, "prepare-edit": prepare_edit,
+                  "notify": notify, "authorize": approval, "publish": publish,
                   "recover-youtube": recover_youtube,
                   "follow-up": follow_up, "verify-youtube": verify_youtube,
                   "send-approval-check": send_approval_check, "confirm-approval-check": confirm_approval_check}
