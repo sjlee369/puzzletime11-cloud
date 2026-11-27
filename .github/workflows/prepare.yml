@@ -12,6 +12,12 @@ on:
         description: Send today's preview after 20:00 KST for immediate publication upon approval
         type: boolean
         default: false
+      capcut_ref:
+        description: Optional Git commit containing review-edits/review.mp4 and review-edits/reel.mp4
+        type: string
+      original_discord_message:
+        description: Optional Discord message ID of the preview replaced by this CapCut edit
+        type: string
 
 permissions:
   contents: read
@@ -23,7 +29,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.event_name == 'workflow_dispatch' || vars.PUZZLEJAM_SCHEDULE_ENABLED == '1'
+    if: ${{ !inputs.capcut_ref && (github.event_name == 'workflow_dispatch' || vars.PUZZLEJAM_SCHEDULE_ENABLED == '1') }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -64,3 +70,52 @@ jobs:
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
           DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
           PUZZLEJAM_INSTAGRAM_ENABLED: ${{ vars.PUZZLEJAM_INSTAGRAM_ENABLED }}
+  capcut-preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.capcut_ref != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: puzzlejam-publication
+      cancel-in-progress: false
+    steps:
+      - name: Validate the review edit commit
+        shell: bash
+        env:
+          REVISION_REF: ${{ inputs.capcut_ref }}
+        run: '[[ "$REVISION_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.capcut_ref }}
+          sparse-checkout: review-edits
+          path: edit-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python pipeline.py prepare-edit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puzzlejam-review
+          path: |
+            build/review.mp4
+            build/reel.mp4
+            build/review.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Send preview to Discord
+        run: python pipeline.py notify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+          PUZZLEJAM_INSTAGRAM_ENABLED: ${{ vars.PUZZLEJAM_INSTAGRAM_ENABLED }}
+          REVISION_ORIGINAL_MESSAGE: ${{ inputs.original_discord_message }}

@@ -1,6 +1,8 @@
 name: Check YouTube publication and add comment
 
 on:
+  repository_dispatch:
+    types: [puzzlejam-instagram-release]
   schedule:
     - cron: '7,25,45 20 * * *'
       timezone: 'Asia/Seoul'
