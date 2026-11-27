@@ -2,7 +2,7 @@ name: Publish approved Shorts
 
 on:
   repository_dispatch:
-    types: [puzzlejam-approved]
+    types: [puzzlejam-approved, puzzlejam-approved-late]
   workflow_dispatch:
     inputs:
       review_run:
@@ -63,6 +63,9 @@ jobs:
     if: github.event_name == 'repository_dispatch' && vars.PUZZLEJAM_INSTAGRAM_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    concurrency:
+      group: puzzlejam-instagram-follow-up
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       APPROVAL_SIGNING_KEY: ${{ secrets.APPROVAL_SIGNING_KEY }}
@@ -85,6 +88,8 @@ jobs:
           path: build
       - run: python -m pip install 'requests>=2.32,<3'
       - run: python instagram.py stage
+      - if: github.event.action == 'puzzlejam-approved-late'
+        run: python instagram.py follow-up-late
       - if: failure()
         run: python -c "from pipeline import discord; discord('인스타그램 릴스 접수 실패. GitHub Actions에서 실행 기록을 확인해 주세요.')"
   recover-youtube:
