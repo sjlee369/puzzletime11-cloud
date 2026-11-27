@@ -4,5 +4,5 @@ compatibility_date = "2025-10-01"
 workers_dev = true
 
 [triggers]
-# 20:00 and 20:10 in Asia/Seoul. Cloudflare cron expressions use UTC.
-crons = ["0,10 11 * * *"]
+# KST: prepare at 18:53 and 19:10, release Reels at 20:00 and 20:10.
+crons = ["53 9 * * *", "10 10 * * *", "0,10 11 * * *"]
