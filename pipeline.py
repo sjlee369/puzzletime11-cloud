@@ -24,6 +24,7 @@ LOG_BRANCH = "publish-log"
 STATE_ARTIFACT = "puzzlejam-publication-state"
 REVISED_PREVIEW_LOG = "revised-preview"
 YOUTUBE_TITLE_HASHTAGS = "#shorts #착시 #신기한영상"
+DISCORD_EPOCH_MS = 1420070400000
 
 
 def dates():
@@ -44,7 +45,8 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
     import requests
 
     channel = os.environ["DISCORD_CHANNEL_ID"]
-    payload = {"content": content, "allowed_mentions": {"parse": []}}
+    payload = {"content": content, "allowed_mentions": {"parse": []},
+               "nonce": secrets.token_hex(12), "enforce_nonce": True}
     if notify_user and re.fullmatch(r"[0-9]{16,22}", notify_user):
         payload["content"] = f"<@{notify_user}> " + content
         payload["allowed_mentions"]["users"] = [notify_user]
@@ -57,16 +59,33 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
                 "data": {"payload_json": json_bytes(payload).decode()},
                 "files": {"files[0]": (attachment.name, stream, "video/mp4")},
             }
-        response = requests.post(
-            f"https://discord.com/api/v10/channels/{channel}/messages",
-            headers={"Authorization": "Bot " + os.environ["DISCORD_BOT_TOKEN"]},
-            timeout=40,
-            **kwargs,
-        )
-    if not response.ok:
-        raise RuntimeError(f"Discord message failed with HTTP {response.status_code}.")
-    if attachment:
-        print(f"Discord accepted the preview attachment (message {response.json()['id']}).")
+        for attempt in range(3):
+            if stream:
+                stream.seek(0)
+            delay = 2 ** attempt
+            try:
+                response = requests.post(
+                    f"https://discord.com/api/v10/channels/{channel}/messages",
+                    headers={"Authorization": "Bot " + os.environ["DISCORD_BOT_TOKEN"]},
+                    timeout=(10, 35), **kwargs,
+                )
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt == 2:
+                    raise RuntimeError("Discord did not respond after three delivery attempts.") from None
+            else:
+                if response.ok:
+                    if attachment:
+                        print(f"Discord accepted the preview attachment (message {response.json()['id']}).")
+                    return
+                status = response.status_code
+                if status == 429:
+                    try:
+                        delay = float(response.headers.get("Retry-After") or response.json()["retry_after"])
+                    except (KeyError, TypeError, ValueError):
+                        raise RuntimeError("Discord rate limited delivery without a usable retry delay.") from None
+                if attempt == 2 or status not in {429, 500, 502, 503, 504} or not 0 <= delay <= 15:
+                    raise RuntimeError(f"Discord message failed with HTTP {status}.")
+            sleep(delay)
 
 
 def prepare():
@@ -272,9 +291,13 @@ def approval(*, check=False):
     if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
         raise RuntimeError("Unexpected Discord approver.")
     now, publish_at = dates()
+    clicked_ms = (int(event["interaction"]) >> 22) + DISCORD_EPOCH_MS
+    clicked_at = datetime.fromtimestamp(clicked_ms / 1000, KST)
     deadline = late_deadline(now) if late else publish_at - timedelta(minutes=3)
-    if event["day"] != now.date().isoformat() or (not check and now >= deadline) or (late and now < publish_at):
-        raise RuntimeError("Today's approval deadline has passed.")
+    if event["day"] != now.date().isoformat() or clicked_at.date() != now.date():
+        raise RuntimeError("Approval is for a different Korean calendar day.")
+    if clicked_at > now + timedelta(seconds=30) or (not check and clicked_at >= deadline) or (late and clicked_at < publish_at):
+        raise RuntimeError("The approval click was outside its valid window.")
     event["late"] = late
     return event, publish_at
 
@@ -419,16 +442,14 @@ def publish():
     if not log:
         log = {"state": "uploading", "review_sha256": full_hash,
                "publication_run": os.environ["GITHUB_RUN_ID"], "comment": review["comment"]}
-        if not late and datetime.now(KST) >= publish_at - timedelta(minutes=3):
-            raise RuntimeError("Upload did not start before the deadline.")
         sha = write_log(day, log)
-        video_id, title = upload_private(service, video, review, None if late else publish_at)
+        video_id, title = upload_private(service, video, review)
         (BUILD / "publication-state.json").write_bytes(json_bytes({
             "day": day, "review_sha256": full_hash, "video_id": video_id,
         }))
         log.update(state="uploaded_private", title=title)
         sha = write_log(day, log, sha)
-    elif log.get("review_sha256") != full_hash or log["state"] not in {"uploaded_private", "schedule_unconfirmed"}:
+    elif log.get("review_sha256") != full_hash or log["state"] not in {"uploaded_private", "schedule_unconfirmed", "published"}:
         print(f"An upload is already recorded for this day ({log['state']}).")
         return
     else:
@@ -439,13 +460,19 @@ def publish():
     if not status:
         raise RuntimeError("YouTube could not locate the previously uploaded private video.")
     status = status[0]["status"]
-    if late:
+    now = datetime.now(KST)
+    if not schedule_matches(status, publish_at) and (late or now >= publish_at - timedelta(minutes=1)):
+        if now < publish_at:
+            sleep((publish_at - now).total_seconds())
+        now = datetime.now(KST)
+        if now < publish_at or now.date().isoformat() != day:
+            raise RuntimeError("The original day's public window is unavailable.")
         if status.get("privacyStatus") == "private":
             status = service.videos().update(part="status", body={"id": video_id, "status": {
                 "privacyStatus": "public", "selfDeclaredMadeForKids": False,
             }}).execute().get("status", {})
         if status.get("privacyStatus") != "public":
-            raise RuntimeError("YouTube did not confirm that the approved late upload was made public.")
+            raise RuntimeError("YouTube did not confirm that the approved video was made public.")
         log["state"] = "published"
         write_log(day, log, sha)
         discord(f"YouTube 공개 확인 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
@@ -454,9 +481,6 @@ def publish():
     if not schedule_matches(status, publish_at):
         if status.get("privacyStatus") != "private":
             raise RuntimeError("Only the private, approved upload can be scheduled.")
-        if datetime.now(KST) >= publish_at - timedelta(minutes=1):
-            discord(f"20:00 공개 예약 마감으로 비공개 상태를 유지했어요. · {title}")
-            raise RuntimeError("Too late to schedule safely; the video remains private.")
         scheduled = publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         status = service.videos().update(part="status", body={"id": video_id, "status": {
             "privacyStatus": "private", "publishAt": scheduled, "selfDeclaredMadeForKids": False,
@@ -476,13 +500,11 @@ def schedule_matches(status, publish_at):
     return bool(status.get("privacyStatus") == "private" and returned and datetime.fromisoformat(returned) == publish_at)
 
 
-def upload_private(service, video, review, publish_at):
+def upload_private(service, video, review):
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
     for index, title in enumerate(review["titles"]):
-        if publish_at is not None and datetime.now(KST) >= publish_at - timedelta(minutes=2):
-            raise RuntimeError("Upload window closed before sending the file.")
         request = service.videos().insert(part="snippet,status", body={
             "snippet": {"title": title, "description": review["description"], "categoryId": "24"},
             "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
@@ -492,7 +514,10 @@ def upload_private(service, video, review, publish_at):
             while result is None:
                 _, result = request.next_chunk(num_retries=2)
         except HttpError as error:
-            reasons = json.loads(error.content).get("error", {}).get("errors", [])
+            try:
+                reasons = json.loads(error.content).get("error", {}).get("errors", [])
+            except (UnicodeDecodeError, ValueError, AttributeError):
+                reasons = []
             rejected_title = any(item.get("reason") == "invalidTitle" for item in reasons)
             if error.resp.status == 400 and rejected_title and index + 1 < len(review["titles"]):
                 continue
@@ -547,7 +572,7 @@ def recover_youtube():
         publication_run=os.environ["GITHUB_RUN_ID"],
     )
     sha = write_log(day, log, sha)
-    video_id, title = upload_private(service, video, review, None)
+    video_id, title = upload_private(service, video, review)
     (BUILD / "publication-state.json").write_bytes(json_bytes({
         "day": day, "review_sha256": log["review_sha256"], "video_id": video_id,
     }))

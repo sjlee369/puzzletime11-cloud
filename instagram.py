@@ -76,7 +76,6 @@ def stage():
         raise RuntimeError("The Reels file does not match the approved preview.")
     target = account()
     day = review["day"]
-    late = review.get("late") is True
     init_log()
     record, sha = read_log(day, directory=LOG_DIR)
     if record:
@@ -86,8 +85,6 @@ def stage():
             print(f"Instagram review already recorded ({record['state']}).")
             return
     else:
-        if not late and datetime.now(KST) >= publish_at:
-            raise RuntimeError("The Reels staging window has closed.")
         response = api("POST", f"{target}/media", action="create Reel container", json={
             "media_type": "REELS", "upload_type": "resumable",
             "caption": review["instagram_caption"], "share_to_feed": True,
@@ -116,7 +113,7 @@ def stage():
             raise RuntimeError("Instagram did not acknowledge the video upload.")
     record["state"] = "staged"
     save(day, record, sha)
-    timing = "처리 완료 후 공개" if late else "20:00 이후 공개 예정"
+    timing = "처리 완료 후 공개" if datetime.now(KST) >= publish_at else "20:00 이후 공개 예정"
     discord(f'인스타그램 릴스 접수 · {record["title"]} · {timing}')
 
 
@@ -150,7 +147,7 @@ def add_comment(media_id, message):
     object_id(result.get("id"))
 
 
-def follow_up(*, wait_for_processing=False):
+def follow_up():
     now, publish_at = dates()
     if now < publish_at:
         print("The scheduled Instagram public time has not arrived.")
@@ -164,10 +161,10 @@ def follow_up(*, wait_for_processing=False):
     target = account()
     if not record.get("media_id"):
         state = container_status(record["container"])
-        for _ in range(18 if wait_for_processing else 0):
+        for _ in range(3):
             if state != "IN_PROGRESS":
                 break
-            sleep(5)
+            sleep(60)
             state = container_status(record["container"])
         if state == "PUBLISHED":
             media_id = find_published(target, day, record["caption"])
@@ -197,8 +194,7 @@ def follow_up(*, wait_for_processing=False):
 
 
 if __name__ == "__main__":
-    operations = {"stage": stage, "follow-up": follow_up, "verify": verify,
-                  "follow-up-late": lambda: follow_up(wait_for_processing=True)}
+    operations = {"stage": stage, "follow-up": follow_up, "verify": verify}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=operations)
     try:
