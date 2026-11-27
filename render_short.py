@@ -19,8 +19,6 @@ CENTER_X, CENTER_Y = 520, 451
 PERIOD = 150
 VOICE_OFFSETS = (.24, 4.40, 8.85, 13.60)
 VOICE_SLOTS = (2.85, 3.9, 3.9, 2.2)
-CAPTION_X, CAPTION_Y = 540, 1390
-CAPTION_BOX = "#16161D"
 OBJECTS = (
     ("강아지", None, "dog"),
     ("사람", None, "human"),
@@ -102,8 +100,8 @@ def episode(day):
                        "회전 방향이 달라 보였나요?\n\n#퍼즐잠깐 #착시 #회전착시 #쇼츠",
         "speech": [first, "금빛 점이 내 앞으로 지나간다고 생각해 봐요.",
                    "이번엔 같은 점이 뒤로 지나간다고 생각해 봐요.", "방향이 바뀌어 보였나요?"],
-        "captions": (("어느 쪽으로 도나요?",), ("금빛 점이 앞으로", "온다고 생각해 봐요"),
-                     ("이번엔 같은 점이", "뒤로 간다고 상상해요"), ("방향이 바뀌었나요?",)),
+        "hints": (("금빛 점이 ", "앞으로", " 지나간다고 생각해 봐요"),
+                  ("같은 점이 ", "뒤로", " 지나간다고 생각해 봐요")),
     }
 
 
@@ -351,30 +349,43 @@ def graphics(plan, times, durations):
     draw.text((125, 224), "생각만으로", font=font(88), fill="#F6F8FC", anchor="lt")
     draw.text((130, 334), "회전 방향을 바꿀 수 있나요?", font=font(56), fill=plan["color"], anchor="lt")
     cards = [(0, DURATION, bg)]
-    for index, (start, duration, lines) in enumerate(zip(times, durations, plan["captions"])):
+    face = font(49)
+    for index, (start, duration, phrase) in enumerate(zip(times, durations, plan["speech"])):
         end = min(15.9, start + duration + .27)
         image = bg.copy()
+        d = ImageDraw.Draw(image)
         if index in (1, 2):
-            end = min(15.9, times[index + 1] - .35)
-        draw_caption(image, lines)
+            before, focus, after = plan["hints"][index - 1]
+            first_line = before + focus
+            left = CENTER_X - d.textlength(first_line, font=face) / 2
+            d.text((left, 1332), before, font=face, fill="#F9FAFD", anchor="lt")
+            d.text((left + d.textlength(before, font=face), 1332), focus,
+                   font=face, fill="#FFD484", anchor="lt")
+            d.text((CENTER_X, 1397), after.strip(), font=face, fill="#F9FAFD", anchor="mt")
+            cards.append((start, min(15.9, times[index + 1] - .35), image))
+            continue
+        if "\n" not in phrase and d.textlength(phrase, font=face) > 780:
+            words = phrase.split()
+            mid = min(range(1, len(words)), key=lambda x: abs(
+                d.textlength(" ".join(words[:x]), font=face)
+                - d.textlength(" ".join(words[x:]), font=face)))
+            phrase = " ".join(words[:mid]) + "\n" + " ".join(words[mid:])
+        for line_num, line in enumerate(phrase.splitlines()):
+            d.text((CENTER_X, 1332 + 65 * line_num), line, font=face, anchor="mt",
+                   fill="#F9FAFD", stroke_width=2, stroke_fill="#090E17")
         cards.append((start, end, image))
     ending = bg.copy()
-    draw_caption(ending, ("성공했다면", "좋아요와 구독!"))
+    draw_ending(ending, plan["color"], "구독", y=1312)
     cards.append((16, 19.55, ending))
     return bg, cards
 
 
-def draw_caption(image, lines, *, center_y=CAPTION_Y):
+def draw_ending(image, accent, action, y=12):
     draw = ImageDraw.Draw(image)
-    face = font(62)
-    line_height = 69
-    half_width = max(draw.textlength(line, font=face) for line in lines) / 2 + 26
-    half_height = len(lines) * line_height / 2 + 12
-    draw.rounded_rectangle((CAPTION_X - half_width, center_y - half_height,
-                            CAPTION_X + half_width, center_y + half_height), radius=16, fill=CAPTION_BOX)
-    for index, line in enumerate(lines):
-        y = center_y + (index - (len(lines) - 1) / 2) * line_height
-        draw.text((CAPTION_X, y), line, font=face, fill="#FAFAFC", anchor="mm")
+    draw.rounded_rectangle((143, y, 897, y + 174), radius=30, fill="#111A29", outline="#2E3A4D", width=2)
+    draw.text((CENTER_X, y + 27), "방향이 바뀌었나요?", font=font(39), fill=accent, anchor="mt")
+    draw.text((CENTER_X, y + 89), f"좋아요와 {action} 부탁드려요", font=font(53),
+              fill="#F9FAFD", anchor="mt")
 
 
 def render(plan, run_dir, music=None):
@@ -438,16 +449,15 @@ def render(plan, run_dir, music=None):
 def render_reel(source, plan, run_dir):
     from imageio_ffmpeg import get_ffmpeg_exe
 
-    overlay_top = 1300
-    ending = background(plan["color"]).crop((0, overlay_top, WIDTH, 1498))
-    draw_caption(ending, ("성공했다면", "좋아요와 팔로우!"), center_y=CAPTION_Y - overlay_top)
+    ending = background(plan["color"]).crop((0, 1300, WIDTH, 1498))
+    draw_ending(ending, plan["color"], "팔로우")
     overlay = run_dir / "instagram-ending.png"
     ending.save(overlay)
     reel = run_dir / "reel.mp4"
     ffmpeg = get_ffmpeg_exe()
     subprocess.run([
         ffmpeg, "-v", "error", "-y", "-i", str(source), "-i", str(overlay),
-        "-filter_complex", f"[0:v][1:v]overlay=y={overlay_top}:enable='between(t,16,19.549)'[v]",
+        "-filter_complex", "[0:v][1:v]overlay=y=1300:enable='between(t,16,19.549)'[v]",
         "-map", "[v]", "-map", "0:a:0", "-c:v", "libx264", "-crf", "17",
         "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
         str(reel),

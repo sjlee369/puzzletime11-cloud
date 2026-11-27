@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 from time import sleep
@@ -92,35 +91,28 @@ def prepare():
     package_preview(plan, now, publish_at, video, reel, track, late=late)
 
 
-def prepare_edit():
-    from imageio_ffmpeg import get_ffmpeg_exe
-    from render_short import episode
-    from soundtrack import soundtrack
-
+def restore_preview():
     now, publish_at = dates()
     late = now >= publish_at
     if (not late and now >= publish_at - timedelta(minutes=3)) or now >= late_deadline(now):
         raise RuntimeError("The review window is closed.")
-    BUILD.mkdir(exist_ok=True)
-    files = [BUILD / name for name in ("review.mp4", "reel.mp4")]
-    for file in files:
-        source = ROOT / "edit-source" / "review-edits" / file.name
-        if not 100_000 <= source.stat().st_size <= 25 * 1024 * 1024:
-            raise RuntimeError(f"{source.name} is not a usable review MP4 size.")
-        subprocess.run([get_ffmpeg_exe(), "-v", "error", "-i", str(source),
-                        "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
-        shutil.copyfile(source, file)
-    _, track = soundtrack(now.date(), ROOT / "assets")
-    package_preview(episode(now.date()), now, publish_at, *files, track, late=late, revised=True)
+    source_run = os.environ["RESTORE_PREVIEW_RUN"]
+    manifest = json.loads((BUILD / "review.json").read_bytes())
+    if (manifest["day"] != now.date().isoformat() or manifest["run"] != source_run
+            or manifest.get("revised") or manifest["publish_at"] != publish_at.isoformat()):
+        raise RuntimeError("Select today's original preview run.")
+    video, reel = BUILD / "review.mp4", BUILD / "reel.mp4"
+    if file_hash(video) != manifest["video_sha256"] or file_hash(reel) != manifest["reel_sha256"]:
+        raise RuntimeError("The original video files failed their integrity check.")
+    manifest.update(run=os.environ["GITHUB_RUN_ID"], revised=True, restored_from=source_run, late=late)
+    write_preview_files(manifest, video)
 
 
 def late_deadline(now):
     return datetime.combine(now.date(), time(23, 55), KST)
 
 
-def package_preview(plan, now, publish_at, video, reel, track, *, late=False, revised=False):
-    from imageio_ffmpeg import get_ffmpeg_exe
-
+def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
     description = plan["description"]
     manifest = {
         "day": now.date().isoformat(),
@@ -137,8 +129,12 @@ def package_preview(plan, now, publish_at, video, reel, track, *, late=False, re
     }
     if late:
         manifest["late"] = True
-    if revised:
-        manifest["revised"] = True
+    write_preview_files(manifest, video)
+
+
+def write_preview_files(manifest, video):
+    from imageio_ffmpeg import get_ffmpeg_exe
+
     (BUILD / "review.json").write_bytes(json_bytes(manifest))
     preview = BUILD / "discord-preview.mp4"
     subprocess.run([
@@ -188,7 +184,7 @@ def notify():
         if prior != revision:
             write_log(day, revision, sha, directory=REVISED_PREVIEW_LOG)
     discord(
-        ("**자막 개선 수정본**\n" if revised else "")
+        ("**원본 영상으로 복구**\n" if review.get("restored_from") else "")
         + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
@@ -606,7 +602,7 @@ def follow_up(*, video_id=None):
 
 
 if __name__ == "__main__":
-    operations = {"preview-window": preview_window, "prepare": prepare, "prepare-edit": prepare_edit,
+    operations = {"preview-window": preview_window, "prepare": prepare, "restore-preview": restore_preview,
                   "notify": notify, "authorize": approval, "publish": publish,
                   "recover-youtube": recover_youtube,
                   "follow-up": follow_up, "verify-youtube": verify_youtube,
