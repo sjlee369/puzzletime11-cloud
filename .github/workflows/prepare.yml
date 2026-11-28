@@ -36,11 +36,19 @@ jobs:
     if: ${{ !inputs.restore_preview_run && (github.event_name == 'workflow_dispatch' || vars.PUZZLEJAM_SCHEDULE_ENABLED == '1') }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: ${{ inputs.catch_up_previous && inputs.original_discord_message != '' && 'puzzlejam-publication' || 'puzzlejam-render' }}
+      cancel-in-progress: false
     env:
       LATE_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.late_preview && '1' || '0' }}
       CATCH_UP_PREVIOUS: ${{ github.event_name == 'workflow_dispatch' && inputs.catch_up_previous && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -56,6 +64,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ALLOW_NO_MUSIC: ${{ vars.PUZZLEJAM_ALLOW_NO_MUSIC }}
+          REVISION_ORIGINAL_MESSAGE: ${{ inputs.original_discord_message }}
       - if: steps.window.outputs.open == '1'
         uses: actions/upload-artifact@v4
         with:
@@ -71,6 +80,8 @@ jobs:
         if: steps.window.outputs.open == '1'
         run: python pipeline.py notify
         env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION_ORIGINAL_MESSAGE: ${{ inputs.original_discord_message }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
           DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
