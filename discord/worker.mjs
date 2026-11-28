@@ -53,8 +53,7 @@ async function dispatch(env, event, payload, action) {
   const check = action === "check";
   const late = action === "approve-late";
   let message = check ? "GitHub에 테스트 요청을 보냈어요. 연결 결과는 이 채널에 표시됩니다."
-    : "GitHub에 승인 요청을 전달했어요. YouTube 예약이 확인되면 이 채널에 알려드릴게요.";
-  if (late) message = "GitHub에 승인 요청을 전달했어요. 공개가 확인되면 이 채널에 알려드릴게요.";
+    : "GitHub에 승인을 전달했어요. 영상 처리 결과를 이 채널에 알려드릴게요.";
   try {
     const secret = await crypto.subtle.importKey("raw", encoder.encode(env.APPROVAL_SIGNING_KEY),
       { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
