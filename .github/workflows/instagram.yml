@@ -4,6 +4,7 @@ on:
   repository_dispatch:
     types: [puzzlejam-instagram-release]
   schedule:
+    - cron: '9,24,39,54 10 * * *' # Retry approved Reels during the 19:00 KST hour
     - cron: '57 10 * * *' # Wait until 20:00 KST before publishing
     - cron: '5,19,37 11 * * *' # 20:05, 20:19, and 20:37 KST
   workflow_dispatch:
