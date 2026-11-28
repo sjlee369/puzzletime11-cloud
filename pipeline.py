@@ -141,6 +141,7 @@ def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
         "day": publish_at.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
+        "publish_on_approval": True,
         "titles": [f"{title} {YOUTUBE_TITLE_HASHTAGS}" for title in plan["title_candidates"]],
         "description": description,
         "comment": plan["youtube_comment"],
@@ -203,7 +204,8 @@ def notify():
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
               f"19:57까지 승인 · {destinations} 20:00 공개 예정")
-    if catch_up:
+    immediate = catch_up or review.get("publish_on_approval") is True
+    if immediate and not late:
         timing = f"19:57까지 승인 · 승인 후 {destinations} 공개"
     action = "approve-late" if late else "approve"
     if revised:
@@ -221,7 +223,7 @@ def notify():
         + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
-            {"type": 2, "style": 3, "label": "승인 후 공개" if catch_up else "이 영상 승인",
+            {"type": 2, "style": 3, "label": "승인 후 공개" if immediate else "이 영상 승인",
              "custom_id": action + ":" + key},
             {"type": 2, "style": 5, "label": "GitHub 원본", "url": f'{repo_url}/actions/runs/{review["run"]}'},
         ],
@@ -464,6 +466,7 @@ def publish():
     day = review["day"]
     approval_day = review.get("approval_day", day)
     late = review.get("late") is True
+    immediate = review.get("publish_on_approval") is True
     service = youtube()
     init_log()
     log, sha = read_log(day)
@@ -489,11 +492,13 @@ def publish():
         raise RuntimeError("YouTube could not locate the previously uploaded private video.")
     status = status[0]["status"]
     now = datetime.now(KST)
-    if not schedule_matches(status, publish_at) and (late or now >= publish_at - timedelta(minutes=1)):
-        if now < publish_at:
+    if immediate or (
+        not schedule_matches(status, publish_at) and (late or now >= publish_at - timedelta(minutes=1))
+    ):
+        if not immediate and now < publish_at:
             sleep((publish_at - now).total_seconds())
         now = datetime.now(KST)
-        if now < publish_at or now.date().isoformat() != approval_day:
+        if now.date().isoformat() != approval_day or (not immediate and now < publish_at):
             raise RuntimeError("The original day's public window is unavailable.")
         if status.get("privacyStatus") == "private":
             status = service.videos().update(part="status", body={"id": video_id, "status": {

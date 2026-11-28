@@ -76,6 +76,7 @@ def stage():
         raise RuntimeError("The Reels file does not match the approved preview.")
     target = account()
     day = review["day"]
+    publish_now = review.get("publish_on_approval") is True or "approval_day" in review
     init_log()
     record, sha = read_log(day, directory=LOG_DIR)
     if record:
@@ -83,7 +84,7 @@ def stage():
             raise RuntimeError("A different Reels preview was already approved for this day.")
         if record["state"] != "upload_pending":
             print(f"Instagram review already recorded ({record['state']}).")
-            if "approval_day" in record:
+            if publish_now:
                 follow_up(publication_day=day)
             return
     else:
@@ -96,6 +97,8 @@ def stage():
             "container": object_id(response.get("id")), "caption": review["instagram_caption"],
             "comment": review["instagram_comment"], "title": review["titles"][0],
         }
+        if publish_now:
+            record["publish_on_approval"] = True
         if "approval_day" in review:
             record["approval_day"] = review["approval_day"]
         sha = save(day, record)
@@ -117,9 +120,9 @@ def stage():
             raise RuntimeError("Instagram did not acknowledge the video upload.")
     record["state"] = "staged"
     save(day, record, sha)
-    timing = "처리 완료 후 공개" if datetime.now(KST) >= publish_at else "20:00 이후 공개 예정"
+    timing = "처리 완료 후 공개" if publish_now or datetime.now(KST) >= publish_at else "20:00 이후 공개 예정"
     discord(f'인스타그램 릴스 접수 · {record["title"]} · {timing}')
-    if "approval_day" in record:
+    if publish_now:
         follow_up(publication_day=day)
 
 
@@ -155,13 +158,13 @@ def add_comment(media_id, message):
 
 def follow_up(*, publication_day=None):
     now, publish_at = dates()
-    if publication_day is None and now < publish_at:
-        print("The scheduled Instagram public time has not arrived.")
-        return
     day = publication_day or now.date().isoformat()
     record, sha = read_log(day, directory=LOG_DIR)
     if not record or record["state"] in {"upload_pending", "commented"}:
         print("No approved Reel is waiting for publication.")
+        return
+    if publication_day is None and now < publish_at and record.get("publish_on_approval") is not True:
+        print("The scheduled Instagram public time has not arrived.")
         return
 
     target = account()
