@@ -43,7 +43,7 @@ OFFSETS = [(a, b) for a in range(-1, 3) for b in range(-1, 3)]
 OBJECT_EMOJIS = {
     "강아지": "🐶", "사람": "👋", "고양이": "🐱", "리본 고리": "✨",
     "캠핑 랜턴": "🔥", "모래시계": "⏳", "찻주전자": "☕",
-    "초승달 화병": "🌙", "종": "🔔", "테이블 램프": "💡",
+    "초승달 화병": "🌙", "종": "🔔", "테이블 램프": "💡", "우산": "☂️",
 }
 YOUTUBE_COMMENT = "방향이 바뀌었나요? 바꾸시는데 성공했다면 좋아요와 댓글을 남겨주세요"
 INSTAGRAM_COMMENT = YOUTUBE_COMMENT + ". 다음 착시도 보고 싶다면 팔로우해 주세요!"
@@ -79,6 +79,8 @@ def episode(day):
     offset = (day - date(2026, 1, 1)).days
     subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
     name, profile, detail = OBJECTS[subject_index]
+    if day == date(2026, 11, 28):
+        name, profile, detail = "우산", None, "umbrella"
     first = (
         f"{name}, 어느 쪽으로 돌고 있나요?",
         f"지금 이 {name}, 어느 쪽으로 보이나요?",
@@ -234,6 +236,29 @@ def ribbon_points(rng):
     return xyz, surface(4.45, 37)
 
 
+def umbrella_points(rng):
+    def canopy(angle, t):
+        segment = np.cos(8 * angle)
+        radius = (235 + 6 * segment) * t
+        height = -198 + (141 + 12 * segment) * t**2
+        return np.stack((radius * np.cos(angle), height, radius * np.sin(angle)), axis=-1)
+
+    angles = rng.uniform(0, tau, 10500)
+    canopy_cloud = canopy(angles, np.sqrt(rng.random(len(angles))))
+    rib_angles = rng.integers(0, 8, 1500) * tau / 8
+    rib_cloud = canopy(rib_angles, rng.uniform(.18, 1, len(rib_angles)))
+    rib_cloud += rng.uniform(-2.4, 2.4, rib_cloud.shape)
+    rim_angles = rng.uniform(0, tau, 1050)
+    rim_cloud = canopy(rim_angles, np.ones(len(rim_angles)))
+    stem = tube(rng, (0, -218, 0), (0, 133, 0), (7, 8), 1250)
+    bend = rng.uniform(0, np.pi, 1300)
+    cross = rng.uniform(0, tau, len(bend))
+    radius = 53 + 12 * np.cos(cross)
+    grip = np.stack((53 - radius * np.cos(bend), 133 + radius * np.sin(bend), 12 * np.sin(cross)), axis=-1)
+    tip = tube(rng, (106, 133, 0), (106, 109, 0), (12, 13), 210)
+    return np.concatenate((canopy_cloud, rib_cloud, rim_cloud, stem, grip, tip)), canopy(.89, .95)
+
+
 def profile_points(plan, rng):
     clouds = []
     profile = plan["profile"]
@@ -286,6 +311,8 @@ def points(plan):
         xyz, marker = dog_model.surface(rng)
     elif kind == "ribbon":
         xyz, marker = ribbon_points(rng)
+    elif kind == "umbrella":
+        xyz, marker = umbrella_points(rng)
     else:
         xyz, marker = familiar_points(kind, rng)
     white = np.array((236, 243, 255))

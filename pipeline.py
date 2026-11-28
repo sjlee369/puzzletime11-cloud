@@ -154,6 +154,8 @@ def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
         manifest["late"] = True
     if publish_at.date() != now.date():
         manifest["approval_day"] = now.date().isoformat()
+        if os.getenv("REVISION_ORIGINAL_MESSAGE"):
+            manifest["revised"] = True
     write_preview_files(manifest, video)
 
 
@@ -213,7 +215,8 @@ def notify():
         if prior != revision:
             write_log(day, revision, sha, directory=REVISED_PREVIEW_LOG)
     discord(
-        ("**원본 영상으로 복구**\n" if review.get("restored_from") else "")
+        ("**원본 영상으로 복구**\n" if review.get("restored_from") else
+         "**교체 시안**\n" if revised else "")
         + (f"**{day} 누락분 복구**\n" if catch_up else "")
         + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
