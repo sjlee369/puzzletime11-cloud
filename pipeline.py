@@ -94,20 +94,24 @@ def prepare():
 
     now, publish_at = dates()
     late = os.getenv("LATE_PREVIEW") == "1"
+    catch_up = os.getenv("CATCH_UP_PREVIOUS") == "1"
+    if catch_up and (late or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"):
+        raise RuntimeError("A previous-day preview requires a manual catch-up run.")
     if late and (now < publish_at or now.hour == 23 and now.minute >= 55):
         raise RuntimeError("A late preview can be sent between 20:00 and 23:55 KST.")
     if not late and now >= publish_at - timedelta(minutes=3):
         raise RuntimeError("Today's review deadline has passed.")
+    episode_at = publish_at - timedelta(days=1) if catch_up else publish_at
     BUILD.mkdir(exist_ok=True)
-    plan = episode(now.date())
-    music, track = soundtrack(now.date(), ROOT / "assets")
+    plan = episode(episode_at.date())
+    music, track = soundtrack(episode_at.date(), ROOT / "assets")
     if not music.is_file():
         if os.environ.get("ALLOW_NO_MUSIC") != "1":
             raise RuntimeError(f"Missing soundtrack asset: {music.name}.")
         music = track = None
     video = render(plan, BUILD, music)
     reel = render_reel(video, plan, BUILD)
-    package_preview(plan, now, publish_at, video, reel, track, late=late)
+    package_preview(plan, now, episode_at, video, reel, track, late=late)
 
 
 def restore_preview():
@@ -134,7 +138,7 @@ def late_deadline(now):
 def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
     description = plan["description"]
     manifest = {
-        "day": now.date().isoformat(),
+        "day": publish_at.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
         "titles": [f"{title} {YOUTUBE_TITLE_HASHTAGS}" for title in plan["title_candidates"]],
@@ -148,6 +152,8 @@ def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
     }
     if late:
         manifest["late"] = True
+    if publish_at.date() != now.date():
+        manifest["approval_day"] = now.date().isoformat()
     write_preview_files(manifest, video)
 
 
@@ -172,6 +178,9 @@ def notify():
     now, publish_at = dates()
     late = review.get("late") is True
     revised = review.get("revised") is True
+    day = review["day"]
+    approval_day = review.get("approval_day", day)
+    catch_up = approval_day != day
     if os.getenv("GITHUB_EVENT_NAME") in {"schedule", "repository_dispatch"}:
         send_at = datetime.combine(now.date(), time(19), KST)
         wait_seconds = (send_at - now).total_seconds()
@@ -182,17 +191,18 @@ def notify():
         now, publish_at = dates()
         if now < send_at:
             raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
-    if (review["day"] != now.date().isoformat()
+    if (approval_day != now.date().isoformat()
             or (late and (now < publish_at or now >= late_deadline(now)))
             or (not late and now >= publish_at - timedelta(minutes=3))):
         raise RuntimeError("The approval window has closed.")
     fingerprint = hashlib.sha256(raw).hexdigest()[:24]
-    day = review["day"]
-    key = f'{day}:{review["run"]}:{fingerprint}'
+    key = f'{approval_day}:{review["run"]}:{fingerprint}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
               f"19:57까지 승인 · {destinations} 20:00 공개 예정")
+    if catch_up:
+        timing = f"19:57까지 승인 · 승인 후 {destinations} 공개"
     action = "approve-late" if late else "approve"
     if revised:
         init_log()
@@ -204,10 +214,12 @@ def notify():
             write_log(day, revision, sha, directory=REVISED_PREVIEW_LOG)
     discord(
         ("**원본 영상으로 복구**\n" if review.get("restored_from") else "")
+        + (f"**{day} 누락분 복구**\n" if catch_up else "")
         + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
         + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
         [
-            {"type": 2, "style": 3, "label": "이 영상 승인", "custom_id": action + ":" + key},
+            {"type": 2, "style": 3, "label": "승인 후 공개" if catch_up else "이 영상 승인",
+             "custom_id": action + ":" + key},
             {"type": 2, "style": 5, "label": "GitHub 원본", "url": f'{repo_url}/actions/runs/{review["run"]}'},
         ],
         BUILD / "discord-preview.mp4", notify_user=os.getenv("DISCORD_APPROVER_ID"),
@@ -228,6 +240,7 @@ def preview_window():
     now, publish_at = dates()
     manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
     late = manual and os.getenv("LATE_PREVIEW") == "1"
+    catch_up = manual and os.getenv("CATCH_UP_PREVIOUS") == "1"
     send_at = datetime.combine(now.date(), time(19), KST)
     if late:
         open_now = publish_at <= now < late_deadline(now)
@@ -236,6 +249,10 @@ def preview_window():
     if not open_now:
         print(f"::notice::Preview skipped at {now:%H:%M} KST because its delivery window is closed.")
         return
+    if catch_up:
+        day = (now.date() - timedelta(days=1)).isoformat()
+        if read_log(day)[0] or read_log(day, directory="instagram-log")[0]:
+            raise RuntimeError("The previous episode already has a publication record.")
     if not manual:
         start = datetime.combine(now.date(), time(), KST).astimezone(timezone.utc)
         end = start + timedelta(days=1)
@@ -417,7 +434,14 @@ def approved_review():
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
     video = BUILD / "review.mp4"
-    if (review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]) != (
+    approval_day = review.get("approval_day", review["day"])
+    if approval_day != review["day"]:
+        if event["late"]:
+            raise RuntimeError("Catch-up reviews use the regular approval deadline.")
+        publish_at -= timedelta(days=1)
+    if review["day"] != publish_at.date().isoformat() or (
+        approval_day, review["run"], hashlib.sha256(raw).hexdigest()[:24],
+    ) != (
         event["day"], event["run"], event["fingerprint"],
     ) or file_hash(video) != review["video_sha256"] or review["publish_at"] != publish_at.isoformat():
         raise RuntimeError("The video or metadata does not match the approved preview.")
@@ -435,6 +459,7 @@ def publish():
     review, publish_at, full_hash = approved_review()
     video = BUILD / "review.mp4"
     day = review["day"]
+    approval_day = review.get("approval_day", day)
     late = review.get("late") is True
     service = youtube()
     init_log()
@@ -465,7 +490,7 @@ def publish():
         if now < publish_at:
             sleep((publish_at - now).total_seconds())
         now = datetime.now(KST)
-        if now < publish_at or now.date().isoformat() != day:
+        if now < publish_at or now.date().isoformat() != approval_day:
             raise RuntimeError("The original day's public window is unavailable.")
         if status.get("privacyStatus") == "private":
             status = service.videos().update(part="status", body={"id": video_id, "status": {
@@ -476,7 +501,7 @@ def publish():
         log["state"] = "published"
         write_log(day, log, sha)
         discord(f"YouTube 공개 확인 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
-        follow_up(video_id=video_id)
+        follow_up(video_id=video_id, publication_day=day)
         return
     if not schedule_matches(status, publish_at):
         if status.get("privacyStatus") != "private":
@@ -588,12 +613,12 @@ def recover_youtube():
     discord(f"YouTube 공개 복구 · {title}\nhttps://www.youtube.com/shorts/{video_id}")
 
 
-def follow_up(*, video_id=None):
+def follow_up(*, video_id=None, publication_day=None):
     now, publish_at = dates()
-    if now < publish_at:
+    if publication_day is None and now < publish_at:
         print("The scheduled public time has not arrived.")
         return
-    day = now.date().isoformat()
+    day = publication_day or now.date().isoformat()
     log, sha = read_log(day)
     if not log or log["state"] not in {"scheduled", "schedule_unconfirmed", "uploaded_private", "published"}:
         if log and log["state"] in {"uploading", "recovery_uploading"}:

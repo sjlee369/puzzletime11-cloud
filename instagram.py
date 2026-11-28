@@ -83,6 +83,8 @@ def stage():
             raise RuntimeError("A different Reels preview was already approved for this day.")
         if record["state"] != "upload_pending":
             print(f"Instagram review already recorded ({record['state']}).")
+            if "approval_day" in record:
+                follow_up(publication_day=day)
             return
     else:
         response = api("POST", f"{target}/media", action="create Reel container", json={
@@ -94,6 +96,8 @@ def stage():
             "container": object_id(response.get("id")), "caption": review["instagram_caption"],
             "comment": review["instagram_comment"], "title": review["titles"][0],
         }
+        if "approval_day" in review:
+            record["approval_day"] = review["approval_day"]
         sha = save(day, record)
 
     container = object_id(record["container"])
@@ -115,6 +119,8 @@ def stage():
     save(day, record, sha)
     timing = "처리 완료 후 공개" if datetime.now(KST) >= publish_at else "20:00 이후 공개 예정"
     discord(f'인스타그램 릴스 접수 · {record["title"]} · {timing}')
+    if "approval_day" in record:
+        follow_up(publication_day=day)
 
 
 def find_published(target, day, caption):
@@ -147,12 +153,12 @@ def add_comment(media_id, message):
     object_id(result.get("id"))
 
 
-def follow_up():
+def follow_up(*, publication_day=None):
     now, publish_at = dates()
-    if now < publish_at:
+    if publication_day is None and now < publish_at:
         print("The scheduled Instagram public time has not arrived.")
         return
-    day = now.date().isoformat()
+    day = publication_day or now.date().isoformat()
     record, sha = read_log(day, directory=LOG_DIR)
     if not record or record["state"] in {"upload_pending", "commented"}:
         print("No approved Reel is waiting for publication.")
@@ -167,7 +173,7 @@ def follow_up():
             sleep(60)
             state = container_status(record["container"])
         if state == "PUBLISHED":
-            media_id = find_published(target, day, record["caption"])
+            media_id = find_published(target, record.get("approval_day", day), record["caption"])
         elif state == "FINISHED":
             result = api("POST", f"{target}/media_publish", action="publish approved Reel",
                          json={"creation_id": record["container"]})
