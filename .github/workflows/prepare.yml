@@ -4,12 +4,16 @@ on:
   repository_dispatch:
     types: [puzzlejam-preview]
   schedule:
-    - cron: '53 18 * * *'
-      timezone: 'Asia/Seoul'
+    - cron: '53 9 * * *' # 18:53 KST
+    - cron: '7,21,35 10 * * *' # Retry at 19:07, 19:21, and 19:35 KST if delivery is missing
   workflow_dispatch:
     inputs:
       late_preview:
         description: Send today's preview after 20:00 KST for immediate publication upon approval
+        type: boolean
+        default: false
+      catch_up_previous:
+        description: Send yesterday's missed episode for immediate publication upon approval
         type: boolean
         default: false
       restore_preview_run:
@@ -34,6 +38,7 @@ jobs:
     timeout-minutes: 18
     env:
       LATE_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.late_preview && '1' || '0' }}
+      CATCH_UP_PREVIOUS: ${{ github.event_name == 'workflow_dispatch' && inputs.catch_up_previous && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -62,7 +67,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Send preview to Discord
+      - name: ${{ inputs.catch_up_previous && 'Send previous episode to Discord' || 'Send preview to Discord' }}
         if: steps.window.outputs.open == '1'
         run: python pipeline.py notify
         env:

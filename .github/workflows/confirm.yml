@@ -4,8 +4,7 @@ on:
   repository_dispatch:
     types: [puzzlejam-instagram-release]
   schedule:
-    - cron: '7,25,45 20 * * *'
-      timezone: 'Asia/Seoul'
+    - cron: '7,25,45 11 * * *' # 20:07, 20:25, and 20:45 KST
   workflow_dispatch:
 
 permissions:
