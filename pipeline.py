@@ -25,6 +25,7 @@ STATE_ARTIFACT = "puzzlejam-publication-state"
 REVISED_PREVIEW_LOG = "revised-preview"
 YOUTUBE_TITLE_HASHTAGS = "#shorts #착시 #신기한영상"
 DISCORD_EPOCH_MS = 1420070400000
+PREVIEW_FROM = time(17, 20)  # earliest KST time a scheduled preview may be sent
 
 
 def dates():
@@ -185,15 +186,10 @@ def notify():
     approval_day = review.get("approval_day", day)
     catch_up = approval_day != day
     if os.getenv("GITHUB_EVENT_NAME") in {"schedule", "repository_dispatch"}:
-        send_at = datetime.combine(now.date(), time(19), KST)
-        wait_seconds = (send_at - now).total_seconds()
-        if wait_seconds > 8 * 60:
-            raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
-        if wait_seconds > 0:
-            sleep(wait_seconds)
-        now, publish_at = dates()
-        if now < send_at:
-            raise RuntimeError("The scheduled preview cannot be sent before 19:00 KST.")
+        # GitHub's scheduler often starts 15-40 minutes late, so a scheduled preview is sent as soon as it is
+        # ready from 17:20 KST instead of waiting for 19:00; the 19:57 approval deadline is unchanged.
+        if now.time() < PREVIEW_FROM:
+            raise RuntimeError("The scheduled preview cannot be sent before 17:20 KST.")
     if (approval_day != now.date().isoformat()
             or (late and (now < publish_at or now >= late_deadline(now)))
             or (not late and now >= publish_at - timedelta(minutes=3))):
@@ -250,7 +246,7 @@ def preview_window():
     if late:
         open_now = publish_at <= now < late_deadline(now)
     else:
-        open_now = (manual or now >= send_at - timedelta(minutes=8)) and now < publish_at - timedelta(minutes=3)
+        open_now = (manual or now.time() >= PREVIEW_FROM) and now < publish_at - timedelta(minutes=3)
     if not open_now:
         print(f"::notice::Preview skipped at {now:%H:%M} KST because its delivery window is closed.")
         return
