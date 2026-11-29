@@ -1,0 +1,109 @@
+name: Review and publish Science Reels
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Check the Instagram connection or send a Reel for Discord approval
+        options:
+          - verify
+          - preview
+        default: verify
+      episode:
+        type: string
+        description: Folder name under science-drafts
+        default: why-is-the-sun-hot
+  repository_dispatch:
+    types: [science-reel-approved]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'requests>=2.32,<3'
+      - name: Verify the science Instagram publishing connection
+        if: inputs.operation == 'verify'
+        run: python science_reels.py verify
+        env:
+          SCIENCE_INSTAGRAM_ACCESS_TOKEN: ${{ secrets.SCIENCE_INSTAGRAM_ACCESS_TOKEN }}
+          SCIENCE_INSTAGRAM_ACCOUNT_ID: ${{ vars.SCIENCE_INSTAGRAM_ACCOUNT_ID }}
+          SCIENCE_INSTAGRAM_USERNAME: ${{ vars.SCIENCE_INSTAGRAM_USERNAME }}
+      - name: Package the exact draft
+        if: inputs.operation == 'preview'
+        run: python science_reels.py prepare
+        env:
+          SCIENCE_EPISODE: ${{ inputs.episode }}
+          SCIENCE_INSTAGRAM_ENABLED: ${{ vars.SCIENCE_INSTAGRAM_ENABLED }}
+          SCIENCE_INSTAGRAM_ACCESS_TOKEN: ${{ secrets.SCIENCE_INSTAGRAM_ACCESS_TOKEN }}
+          SCIENCE_INSTAGRAM_ACCOUNT_ID: ${{ vars.SCIENCE_INSTAGRAM_ACCOUNT_ID }}
+          SCIENCE_INSTAGRAM_USERNAME: ${{ vars.SCIENCE_INSTAGRAM_USERNAME }}
+      - uses: actions/upload-artifact@v4
+        if: inputs.operation == 'preview'
+        with:
+          name: science-reel-review
+          path: |
+            build/science-review/video.mp4
+            build/science-review/approval.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Deliver the science draft to Discord
+        if: inputs.operation == 'preview'
+        run: python science_reels.py notify
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+
+  publish:
+    if: github.event_name == 'repository_dispatch' && vars.SCIENCE_INSTAGRAM_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: science-reels-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'requests>=2.32,<3'
+      - name: Verify the signed Discord approval
+        run: python science_reels.py authorize
+        env:
+          APPROVAL_SIGNING_KEY: ${{ secrets.APPROVAL_SIGNING_KEY }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: science-reel-review
+          run-id: ${{ github.event.client_payload.run }}
+          github-token: ${{ github.token }}
+          path: build/science-review
+      - name: Publish the approved science Reel and confirm the permalink
+        run: python science_reels.py publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVAL_SIGNING_KEY: ${{ secrets.APPROVAL_SIGNING_KEY }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SCIENCE_INSTAGRAM_ACCESS_TOKEN: ${{ secrets.SCIENCE_INSTAGRAM_ACCESS_TOKEN }}
+          SCIENCE_INSTAGRAM_ACCOUNT_ID: ${{ vars.SCIENCE_INSTAGRAM_ACCOUNT_ID }}
+          SCIENCE_INSTAGRAM_USERNAME: ${{ vars.SCIENCE_INSTAGRAM_USERNAME }}
