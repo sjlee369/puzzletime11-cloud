@@ -4,8 +4,9 @@ on:
   repository_dispatch:
     types: [puzzlejam-preview]
   schedule:
-    - cron: '53 9 * * *' # 18:53 KST
-    - cron: '7,21,35 10 * * *' # Retry at 19:07, 19:21, and 19:35 KST if delivery is missing
+    - cron: '20 8 * * *' # 17:20 KST (GitHub often starts schedules 15-40 min late; the preview goes out as soon as it is ready)
+    - cron: '0,40 9 * * *' # Retry at 18:00 and 18:40 KST if delivery is missing
+    - cron: '20 10 * * *' # Last retry at 19:20 KST
   workflow_dispatch:
     inputs:
       late_preview:
