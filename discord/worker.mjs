@@ -1,6 +1,6 @@
 const encoder = new TextEncoder();
 const discordApi = "https://discord.com/api/v10";
-const approvalPattern = /^(approve|approve-late|check):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
+const approvalPattern = /^(approve|approve-late|check|science-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
 const previewCrons = new Set(["53 9 * * *", "10 10 * * *"]);
 
 function fromHex(hex) {
@@ -27,7 +27,7 @@ function reply(content) {
 function approvalOpen(day, action) {
   const now = Date.now();
   if (new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) !== day) return false;
-  if (action === "check") return true;
+  if (action === "check" || action === "science-approve") return true;
   if (action === "approve-late") {
     return now >= Date.parse(`${day}T20:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);
   }
@@ -52,6 +52,7 @@ async function dispatchToGitHub(env, eventType, payload) {
 async function dispatch(env, event, payload, action) {
   const check = action === "check";
   const late = action === "approve-late";
+  const science = action === "science-approve";
   let message = check ? "GitHub에 테스트 요청을 보냈어요. 연결 결과는 이 채널에 표시됩니다."
     : "GitHub에 승인을 전달했어요. 영상 처리 결과를 이 채널에 알려드릴게요.";
   try {
@@ -61,10 +62,12 @@ async function dispatch(env, event, payload, action) {
     const fields = [day, run, fingerprint, actor, interaction];
     if (check) fields.unshift("check");
     if (late) fields.unshift("late");
+    if (science) fields.unshift("science");
     const bytes = encoder.encode(fields.join("|"));
     const proof = Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", secret, bytes)),
       (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const eventType = check ? "puzzlejam-approval-check" : late ? "puzzlejam-approved-late" : "puzzlejam-approved";
+    const eventType = science ? "science-reel-approved"
+      : check ? "puzzlejam-approval-check" : late ? "puzzlejam-approved-late" : "puzzlejam-approved";
     await dispatchToGitHub(env, eventType, { ...payload, proof });
   } catch (error) {
     console.error(error.name, "Discord approval dispatch failed");
