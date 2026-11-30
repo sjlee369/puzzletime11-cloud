@@ -1,0 +1,64 @@
+name: Shorts Factory preview
+
+on:
+  repository_dispatch:
+    types: [puzzlejam-preview] # Cloudflare: 13:53 and 14:10 KST
+  schedule:
+    - cron: '23 * * * *' # Backup only. Runs outside 13:50-23:00 KST skip
+  workflow_dispatch:
+    inputs:
+      episode_date:
+        description: Episode folder (YYYY-MM-DD), empty for today
+        type: string
+      send:
+        description: Send the result to Discord
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shorts-factory
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      EPISODE_DATE: ${{ inputs.episode_date }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - id: window
+        run: python shorts_factory/studio.py window
+      - if: steps.window.outputs.open == '1'
+        run: python shorts_factory/studio.py prepare
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - if: steps.window.outputs.open == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-factory
+          path: |
+            build/shorts-factory/shorts.mp4
+            build/shorts-factory/thumbnail.jpg
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - if: steps.window.outputs.open == '1' && (github.event_name != 'workflow_dispatch' || inputs.send)
+        run: python shorts_factory/studio.py notify
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
