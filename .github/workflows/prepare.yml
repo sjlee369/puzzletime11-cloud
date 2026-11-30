@@ -7,6 +7,7 @@ on:
     - cron: '20 8 * * *' # 17:20 KST (GitHub often starts schedules 15-40 min late; the preview goes out as soon as it is ready)
     - cron: '0,40 9 * * *' # Retry at 18:00 and 18:40 KST if delivery is missing
     - cron: '20 10 * * *' # Last retry at 19:20 KST
+    - cron: '17 * * * *' # Backup: GitHub has started schedules 7-9 hours late; runs outside 17:20-19:57 KST skip
   workflow_dispatch:
     inputs:
       late_preview:
