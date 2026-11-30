@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 const discordApi = "https://discord.com/api/v10";
 const approvalPattern = /^(approve|approve-late|check|science-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
-const previewCrons = new Set(["53 9 * * *", "10 10 * * *"]);
+const previewCrons = new Set(["53 4 * * *", "10 5 * * *"]);
 
 function fromHex(hex) {
   if (!hex || !/^(?:[a-fA-F0-9]{2})+$/.test(hex)) throw new Error("Invalid hex");
