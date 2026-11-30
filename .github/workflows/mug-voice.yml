@@ -27,6 +27,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import subprocess
+          import imageio_ffmpeg
           from render_short import synthesize
 
           lines = (
@@ -44,7 +45,7 @@ jobs:
               status = status if isinstance(status, int) else 'unavailable'
               raise SystemExit(f'Gemini narration failed: {type(error).__name__} ({status})') from None
 
-          command = ['ffmpeg', '-v', 'error', '-y']
+          command = [imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-y']
           filters, clips = [], []
           for index, (path, duration, (_, start, slot)) in enumerate(zip(paths, durations, lines)):
               command.extend(['-i', str(path)])
