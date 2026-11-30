@@ -1,0 +1,64 @@
+name: Render Korean narration for the mug draft
+
+on:
+  push:
+    branches: [mug-voice-2026-11-30]
+    paths: [.github/workflows/mug-voice.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  narration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Synthesize the Korean copy with Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          from render_short import synthesize
+
+          lines = (
+              ('이 머그컵, 어느 쪽으로 돌고 있나요?', 0.32, 3.75),
+              ('금빛 점이 내 앞으로 지나간다고 생각해 보세요.', 4.18, 4.30),
+              ('이번엔 같은 점이 뒤로 지나간다고 생각해 보세요.', 9.02, 4.65),
+              ('방향이 바뀌어 보였나요?', 14.03, 2.08),
+          )
+          work = Path('mug-voice')
+          work.mkdir()
+          try:
+              paths, durations = synthesize([line[0] for line in lines], work)
+          except Exception as error:
+              status = getattr(error, 'code', None)
+              status = status if isinstance(status, int) else 'unavailable'
+              raise SystemExit(f'Gemini narration failed: {type(error).__name__} ({status})') from None
+
+          command = ['ffmpeg', '-v', 'error', '-y']
+          filters, clips = [], []
+          for index, (path, duration, (_, start, slot)) in enumerate(zip(paths, durations, lines)):
+              command.extend(['-i', str(path)])
+              delay = round(start * 1000)
+              clip = f'[v{index}]'
+              filters.append(f'[{index}:a]atempo={max(1, duration / slot):.4f},adelay={delay}:all=1{clip}')
+              clips.append(clip)
+          filters.append(''.join(clips) + f'amix=inputs={len(clips)}:normalize=0,apad[a]')
+          subprocess.run(command + ['-filter_complex', ';'.join(filters), '-map', '[a]', '-t', '21',
+                                     '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', str(work / 'voice.wav')], check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mug-narration
+          path: mug-voice/voice.wav
+          retention-days: 1
+          if-no-files-found: error
