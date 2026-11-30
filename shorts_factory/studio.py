@@ -1,0 +1,334 @@
+"""쇼츠공장: 오늘 날짜의 에피소드를 렌더해 디스코드로 시안을 보낸다. 규칙은 GUIDE.md."""
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import wave
+from datetime import datetime, time, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+from time import sleep
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+OUT = ROOT / "build" / "shorts-factory"
+KST = timezone(timedelta(hours=9), "KST")
+SEND_AT = time(14, 0)
+LOG = "shorts-factory-log"
+W, H, FPS = 1080, 1920, 30
+PANEL, PH, LEFT = 478, 758, 48
+WHITE, YELLOW, GREY = "#FFFFFF", "#FFD046", "#ACB2AC"
+TTS_MODEL = "gemini-3.8-flash-tts"
+
+
+def ffmpeg():
+    if os.environ.get("FFMPEG"):
+        return os.environ["FFMPEG"]
+    from imageio_ffmpeg import get_ffmpeg_exe
+    return get_ffmpeg_exe()
+
+
+def now():
+    return datetime.now(KST)
+
+
+def folder():
+    return HERE / "episodes" / (os.environ.get("EPISODE_DATE") or now().date().isoformat())
+
+
+@lru_cache
+def font(name, size):
+    return ImageFont.truetype(str(HERE / "fonts" / name), size)
+
+
+def bhs(size):
+    return font("BlackHanSans-Regular.ttf", size)
+
+
+def small(size):
+    return font("NanumGothic-Bold.ttf", size)
+
+
+def fitted(draw, text, size, limit):
+    while draw.textlength(text, font=bhs(size)) > limit:
+        size -= 2
+    return bhs(size)
+
+
+# ---------- 음성 ----------
+def spoken(seg):
+    return " ".join(read or text for text, read, _ in seg["cues"])
+
+
+def gemini_voice(ep, path):
+    from google import genai
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
+    result = client.interactions.create(
+        model=TTS_MODEL,
+        input=[{"type": "user_input", "content": [{
+            "type": "text", "text": "\n\n".join(map(spoken, ep["segments"])),
+            "annotations": [{
+                "type": "speech_metadata",
+                "style": "Korean YouTube Shorts narrator. Brisk, casual, clear. Short pause between paragraphs. Read only these words.",
+            }],
+        }]}],
+        response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000},
+        generation_config={"speech_config": [{"voice": os.environ.get("SHORTS_FACTORY_VOICE", "Kore")}]},
+    )
+    pcm = base64.b64decode(result.output_audio.data, validate=True)
+    if pcm.startswith(b"RIFF"):
+        path.write_bytes(pcm)
+    else:
+        with wave.open(str(path), "wb") as w:
+            w.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            w.writeframes(pcm)
+
+
+def read_wav(path):
+    with wave.open(str(path), "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        if w.getsampwidth() != 2:
+            raise RuntimeError("Narration must be 16-bit.")
+        data = np.frombuffer(w.readframes(w.getnframes()), "<i2")
+    return data.reshape(-1, channels).mean(1) / 32768, rate
+
+
+def segment_bounds(audio, rate, ep):
+    """한 번에 읽은 음성을 문단 사이 쉼으로 나눈다. 예상 위치 근처의 긴 무음을 순서대로 고른다."""
+    hop = rate // 100
+    n = len(audio) // hop
+    rms = np.sqrt((audio[:n * hop].reshape(n, hop) ** 2).mean(1))
+    on = np.flatnonzero(rms > max(rms.max() * .035, 1e-4))
+    first, last = on[0] / 100, (on[-1] + 1) / 100
+    gaps = [((a + 1) / 100, b / 100) for a, b in zip(on, on[1:]) if b - a >= 12]
+    weights = [len(spoken(s).replace(" ", "")) + 2 for s in ep["segments"]]
+    k, m = len(weights), len(gaps)
+    expected = first + np.cumsum(weights)[:-1] / sum(weights) * (last - first)
+    if m < k - 1:
+        print(f"::warning::Only {m} pauses for {k} paragraphs. Captions use estimated timing.")
+        cuts = [(e, e) for e in expected]
+    else:
+        def cost(g, e):
+            return abs((g[0] + g[1]) / 2 - e) - 2.5 * (g[1] - g[0])
+        big = 1e9
+        table = [[big] * m for _ in range(k - 1)]
+        back = [[-1] * m for _ in range(k - 1)]
+        for j in range(m):
+            table[0][j] = cost(gaps[j], expected[0])
+        for a in range(1, k - 1):
+            best, where = big, -1
+            for j in range(1, m):
+                if table[a - 1][j - 1] < best:
+                    best, where = table[a - 1][j - 1], j - 1
+                if where >= 0:
+                    table[a][j], back[a][j] = best + cost(gaps[j], expected[a]), where
+        j, cuts = int(np.argmin(table[-1])), []
+        for a in range(k - 2, -1, -1):
+            cuts.append(gaps[j])
+            j = back[a][j]
+        cuts.reverse()
+    return [first] + [c[1] for c in cuts], [c[0] for c in cuts] + [last]
+
+
+def timeline(ep, starts, ends, total):
+    out = []
+    for seg, a, b in zip(ep["segments"], starts, ends):
+        weights = [len((read or text).replace(" ", "")) + 1 for text, read, _ in seg["cues"]]
+        pos = a
+        for (text, _, image), w in zip(seg["cues"], weights):
+            out.append([pos, text, image])
+            pos += (b - a) * w / sum(weights)
+    out[0][0] = 0.0
+    times = [round(q[0] * FPS) / FPS for q in out] + [total]
+    return [(times[i], times[i + 1], q[1], q[2]) for i, q in enumerate(out)]
+
+
+# ---------- 화면 ----------
+class Screen:
+    def __init__(self, ep, root):
+        self.ep, self.root, self.cache = ep, root, {}
+        self.base = self.make_base(ep)
+
+    def make_base(self, ep):
+        im = Image.new("RGB", (W, H), "black")
+        d = ImageDraw.Draw(im)
+        logo = Image.open(HERE / "profile.png").convert("RGB")
+        m, s, k = int(logo.width * .11), 100, 4
+        logo = logo.crop((m, m, logo.width - m, logo.height - m)).resize((s * k, s * k), Image.LANCZOS)
+        mask = Image.new("L", logo.size, 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, s * k - 1, s * k - 1), fill=255)
+        ImageDraw.Draw(logo).ellipse((0, 0, s * k - 1, s * k - 1), outline=YELLOW, width=4 * k)
+        im.paste(logo.resize((s, s), Image.LANCZOS), (LEFT, 92), mask.resize((s, s), Image.LANCZOS))
+        d.text((LEFT + s + 22, 142), "쇼츠공장", font=small(46), fill=WHITE, anchor="lm")
+        for text, y, size, color in ((ep["title"][0], 264, 112, WHITE), (ep["title"][1], 394, 122, YELLOW)):
+            d.text((540, y), text, font=fitted(d, text, size, 1000), fill=color, anchor="mm")
+        d.text((LEFT, 1482), "AI 연출 이미지", font=small(29), fill=GREY, anchor="ls")
+        d.text((LEFT, 1526), "출처  " + ep["sources"], font=small(29), fill=GREY, anchor="ls")
+        return im
+
+    def photo(self, key):
+        if key not in self.cache:
+            files = [self.root / "images" / f"{key}{x}" for x in (".jpg", ".png")]
+            path = next((f for f in files if f.is_file()), None)
+            if path:
+                im = Image.open(path).convert("RGB")
+            else:
+                name, x, y, w = self.ep["fallback"][key]
+                im = Image.open(self.root / "images" / f"{name}.jpg").convert("RGB")
+                cw = min(im.width * w, im.width * (1 - x))
+                ch = min(cw * PH / W, im.height * (1 - y))
+                im = im.crop((int(im.width * x), int(im.height * y), int(im.width * x + cw), int(im.height * y + ch)))
+            self.cache[key] = ImageOps.fit(im, (W, PH), Image.LANCZOS, centering=(.5, .35))
+        return self.cache[key]
+
+    def moving(self, key, index, p):
+        z = 1.02 + .06 * p if index % 2 == 0 else 1.08 - .06 * p
+        x0 = (W - W / z) * (.5 + .25 * (p - .5) * (-1) ** index)
+        y0 = (PH - PH / z) * .4
+        return self.photo(key).resize((W, PH), Image.BICUBIC, (x0, y0, x0 + W / z, y0 + PH / z))
+
+
+def shots(cues):
+    out = []
+    for a, b, _, image in cues:
+        if out and out[-1][2] == image:
+            out[-1][1] = b
+        else:
+            out.append([a, b, image])
+    return out
+
+
+def draw(screen, cues, cuts, t):
+    i = max(k for k, s in enumerate(cuts) if s[0] <= t + 1e-6)
+    a, b, image = cuts[i]
+    pic = screen.moving(image, i, min(1, (t - a) / max(.1, b - a)))
+    if i and t - a < 3.5 / FPS:  # 빠르게 밀리는 전환
+        pic = pic.resize((W // 24, PH), Image.BOX).resize((W, PH), Image.BILINEAR)
+    im = screen.base.copy()
+    im.paste(pic, (0, PANEL))
+    d = ImageDraw.Draw(im)
+    c = max(k for k, q in enumerate(cues) if q[0] <= t + 1e-6)
+    if c == 0:
+        f = fitted(d, screen.ep["hook"], 62, 920)
+        half = d.textlength(screen.ep["hook"], font=f) / 2
+        y = PANEL + 560
+        d.rounded_rectangle((540 - half - 26, y - 50, 540 + half + 26, y + 50), 16, fill="white")
+        d.text((540, y), screen.ep["hook"], font=f, fill="black", anchor="mm")
+    else:
+        d.text((540, 1352), cues[c][2], font=fitted(d, cues[c][2], 88, 980), fill=WHITE, anchor="mm")
+    return im
+
+
+# ---------- 명령 ----------
+def prepare():
+    root = folder()
+    ep = json.loads((root / "episode.json").read_text(encoding="utf-8"))
+    OUT.mkdir(parents=True, exist_ok=True)
+    voice = OUT / "voice.wav"
+    try:
+        if os.environ.get("VOICE_FALLBACK") == "1":
+            raise RuntimeError("Fallback requested.")
+        gemini_voice(ep, voice)
+        source = "Gemini"
+    except Exception as error:
+        print(f"::warning::Gemini narration unavailable ({type(error).__name__}). Using the bundled voice.")
+        voice.write_bytes((root / "voice-fallback.wav").read_bytes())
+        source = "bundled"
+    audio, rate = read_wav(voice)
+    starts, ends = segment_bounds(audio, rate, ep)
+    total = float(np.ceil((len(audio) / rate + .4) * FPS) / FPS)
+    if not 25 <= total <= 75:
+        raise RuntimeError(f"Narration is {total:.1f}s. Expected 25-75s.")
+    cues = timeline(ep, starts, ends, total)
+    cuts = shots(cues)
+    screen = Screen(ep, root)
+    for a, b, text, image in cues:
+        print(f"{a:6.2f} {b - a:5.2f}s  {image}  {text}")
+    video = OUT / "shorts.mp4"
+    music = ROOT / "assets" / "compy-jazz.mp3"
+    cmd = [ffmpeg(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
+           "-i", "-", "-i", str(voice)]
+    if music.is_file():
+        cmd += ["-stream_loop", "-1", "-i", str(music)]
+        mix = ("[1:a]aresample=48000,highpass=f=80,apad[v];[2:a]aresample=48000,volume=0.07[b];"
+               "[v][b]amix=inputs=2:duration=longest:normalize=0,")
+    else:
+        mix = "[1:a]aresample=48000,highpass=f=80,apad,"
+    cmd += ["-filter_complex", mix + "loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000[a]", "-map", "0:v", "-map", "[a]",
+            "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(video)]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as encoder:
+        for i in range(round(total * FPS)):
+            encoder.stdin.write(draw(screen, cues, cuts, i / FPS).tobytes())
+        encoder.stdin.close()
+        if encoder.wait():
+            raise RuntimeError("Encoding failed.")
+    draw(screen, cues, cuts, 0).save(OUT / "thumbnail.jpg", quality=92)
+    preview = OUT / "preview.mp4"
+    kbps = min(int(7.2 * 8 * 1024 / total) - 110, 1800)
+    subprocess.run([ffmpeg(), "-v", "error", "-y", "-i", str(video), "-vf", "scale=720:1280", "-c:v", "libx264",
+                    "-preset", "fast", "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", "2400k",
+                    "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(preview)], check=True)
+    if preview.stat().st_size > 8 * 1024 * 1024:
+        raise RuntimeError("Preview exceeds the Discord limit.")
+    own = sum(1 for f in (root / "images").iterdir() if f.stem.isdigit())
+    info = {"day": ep["date"], "voice": source, "images": own, "seconds": round(total, 1)}
+    (OUT / "info.json").write_text(json.dumps(info), encoding="utf-8")
+    print(info)
+
+
+def window():
+    """오늘 에피소드가 있고, 보낼 시간이며, 아직 보내지 않았을 때만 open=1."""
+    t = now()
+    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if not (folder() / "episode.json").is_file():
+        print("::notice::No Shorts Factory episode for this date.")
+        return
+    if not manual:
+        if not time(13, 50) <= t.time() < time(23, 0):
+            print(f"::notice::Skipped at {t:%H:%M} KST, outside the delivery window.")
+            return
+        sys.path.insert(0, str(ROOT))
+        from pipeline import init_log, read_log
+        init_log()
+        if read_log(folder().name, directory=LOG)[0]:
+            print("Already delivered today.")
+            return
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+        f.write("open=1\n")
+
+
+def notify():
+    sys.path.insert(0, str(ROOT))
+    from pipeline import discord, init_log, read_log, write_log
+    day = folder().name
+    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if not manual:
+        wait = (datetime.combine(now().date(), SEND_AT, KST) - now()).total_seconds()
+        if 0 < wait < 900:
+            sleep(wait)
+    ep = json.loads((folder() / "episode.json").read_text(encoding="utf-8"))
+    info = json.loads((OUT / "info.json").read_text(encoding="utf-8"))
+    note = "" if info["images"] else "\n※ 새 이미지가 없어 기존 사진으로 만든 시안이에요."
+    note += "" if info["voice"] == "Gemini" else "\n※ Gemini 음성을 쓰지 못해 예비 음성을 썼어요."
+    run = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+    discord(f'**쇼츠공장 시안 · {" ".join(ep["title"])}**\n{now():%Y-%m-%d %H:%M} KST · {info["seconds"]}초'
+            f'\n제목: {ep["caption"]}\n고정 댓글: {ep["pinned"]}\n출처: {ep["sources"]}'
+            f'\n검토용이에요. 자동 업로드는 하지 않아요.{note}',
+            [{"type": 2, "style": 5, "label": "원본·썸네일 (GitHub)", "url": run}],
+            OUT / "preview.mp4", notify_user=os.getenv("DISCORD_APPROVER_ID"))
+    if not manual:
+        init_log()
+        _, sha = read_log(day, directory=LOG)
+        write_log(day, {"state": "delivered", "run": os.environ["GITHUB_RUN_ID"]}, sha, directory=LOG)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["window", "prepare", "notify"])
+    {"window": window, "prepare": prepare, "notify": notify}[parser.parse_args().command]()
