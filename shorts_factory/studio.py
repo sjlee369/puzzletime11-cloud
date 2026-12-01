@@ -167,8 +167,6 @@ class Screen:
         d.text((LEFT + s + 22, 142), "쇼츠공장", font=small(46), fill=WHITE, anchor="lm")
         for text, y, size, color in ((ep["title"][0], 264, 112, WHITE), (ep["title"][1], 394, 122, YELLOW)):
             d.text((540, y), text, font=fitted(d, text, size, 1000), fill=color, anchor="mm")
-        d.text((LEFT, 1482), "AI 연출 이미지", font=small(29), fill=GREY, anchor="ls")
-        d.text((LEFT, 1526), "출처  " + ep["sources"], font=small(29), fill=GREY, anchor="ls")
         return im
 
     def photo(self, key):
