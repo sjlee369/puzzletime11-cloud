@@ -107,6 +107,32 @@ def episode(day):
     }
 
 
+def bounded_call(function, *, attempts=2, limit=60, **kwargs):
+    """Run an API call with a hard time limit so one stuck request cannot stall the daily job."""
+    from threading import Thread
+    from time import sleep
+
+    for attempt in range(attempts):
+        outcome = {}
+
+        def run(box=outcome):
+            try:
+                box["value"] = function(**kwargs)
+            except Exception as error:
+                box["error"] = error
+
+        worker = Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(limit)
+        if "value" in outcome:
+            return outcome["value"]
+        reason = type(outcome["error"]).__name__ if "error" in outcome else f"no reply in {limit}s"
+        print(f"::warning::Narration attempt {attempt + 1} failed ({reason}).", flush=True)
+        if attempt + 1 < attempts:
+            sleep(min(10, limit))
+    raise RuntimeError("Gemini narration is unavailable.")
+
+
 def synthesize(phrases, run_dir):
     from google import genai
 
@@ -115,7 +141,8 @@ def synthesize(phrases, run_dir):
     paths, durations = [], []
     for index, phrase in enumerate(phrases):
         path = run_dir / f"voice-{index + 1}.wav"
-        result = client.interactions.create(
+        result = bounded_call(
+            client.interactions.create,
             model=MODEL,
             input=[{"type": "user_input", "content": [{
                 "type": "text", "text": phrase, "annotations": [{
