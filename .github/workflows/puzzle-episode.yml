@@ -1,0 +1,50 @@
+name: Puzzle episode (Codex model)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: puzzlejam-render
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python puzzle_episode.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puzzlejam-review
+          path: |
+            build/review.mp4
+            build/reel.mp4
+            build/review.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Send preview to Discord
+        run: python pipeline.py notify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+          DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+          PUZZLEJAM_INSTAGRAM_ENABLED: ${{ vars.PUZZLEJAM_INSTAGRAM_ENABLED }}
