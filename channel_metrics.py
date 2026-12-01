@@ -24,6 +24,7 @@ INSTAGRAM_ACCOUNTS = (
 )
 SHOW = 2
 STATE = Path("build/channel-metrics/last-report.json")
+MEDIA_FIELDS = "id,caption,permalink,timestamp,like_count,comments_count"
 
 
 def integer(value):
@@ -132,26 +133,51 @@ def instagram_report(handle, prefix):
     token = os.getenv(f"{prefix}_ACCESS_TOKEN")
     account_id = os.getenv(f"{prefix}_ACCOUNT_ID")
     if not token or not account_id:
+        if prefix == "SCIENCE_INSTAGRAM":
+            return discover_science_profile(handle)
         raise RuntimeError("계정 연결이 아직 설정되지 않음")
     account_id = object_id(account_id)
     info = instagram_get(token, account_id, {"fields": "id,username,followers_count,media_count"})
     if info.get("username", "").casefold() != handle.casefold():
         raise RuntimeError("연결된 계정의 사용자 이름이 다름")
     recent = instagram_get(token, f"{account_id}/media", {
-        "fields": "id,caption,permalink,media_product_type,timestamp,like_count,comments_count", "limit": 25,
+        "fields": f"{MEDIA_FIELDS},media_product_type", "limit": 25,
     })
+    return format_instagram(info, recent.get("data", []), token)
+
+
+def discover_science_profile(handle):
+    # Business Discovery exposes public metrics for professional accounts.
+    token = os.getenv("INSTAGRAM_ACCESS_TOKEN")
+    account_id = os.getenv("INSTAGRAM_ACCOUNT_ID")
+    if not token or not account_id or not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
+        raise RuntimeError("과학잠깐 Instagram 전용 연결 필요")
+    fields = f"business_discovery.username({handle}){{username,followers_count,media_count,media.limit(25){{{MEDIA_FIELDS}}}}}"
+    try:
+        result = instagram_get(token, object_id(account_id), {"fields": fields})
+    except (RuntimeError, requests.RequestException):
+        raise RuntimeError("과학잠깐 Instagram 전용 연결 필요") from None
+    info = result.get("business_discovery") or {}
+    if info.get("username", "").casefold() != handle.casefold():
+        raise RuntimeError("과학잠깐 Instagram 전용 연결 필요")
+    items = info.get("media", {}).get("data", [])
+    return format_instagram(info, items, None)
+
+
+def format_instagram(info, recent, token):
     items = []
-    for entry in sorted(recent.get("data", []), key=lambda item: item.get("timestamp", ""), reverse=True):
-        if entry.get("media_product_type") != "REELS":
-            continue
-        reel_id = object_id(entry["id"])
+    for entry in sorted(recent, key=lambda item: item.get("timestamp", ""), reverse=True):
         url = entry.get("permalink", "")
         parsed = urlparse(url)
+        is_reel = entry.get("media_product_type") == "REELS" if token else "/reel/" in parsed.path
+        if not is_reel:
+            continue
+        reel_id = object_id(entry["id"])
         safe_url = url if parsed.scheme == "https" and parsed.hostname in {"instagram.com", "www.instagram.com"} else ""
         items.append({
             "id": reel_id, "title": clean_title(entry.get("caption")) or "릴스",
             "published": entry.get("timestamp", ""), "url": safe_url,
-            "views": reel_views(token, reel_id), "likes": integer(entry.get("like_count")),
+            "views": reel_views(token, reel_id) if token else None, "likes": integer(entry.get("like_count")),
             "comments": integer(entry.get("comments_count")),
         })
         if len(items) == SHOW:
@@ -162,7 +188,8 @@ def instagram_report(handle, prefix):
 
 def failure(error):
     detail = str(error)
-    if detail in {"공개 채널을 찾을 수 없음", "계정 연결이 아직 설정되지 않음", "연결된 계정의 사용자 이름이 다름"}:
+    if detail in {"공개 채널을 찾을 수 없음", "계정 연결이 아직 설정되지 않음", "연결된 계정의 사용자 이름이 다름",
+                  "과학잠깐 Instagram 전용 연결 필요"}:
         return detail
     if isinstance(error, requests.Timeout):
         return "응답 시간 초과"
@@ -242,6 +269,21 @@ def make_report(now, entries, previous):
     return content
 
 
+def verify_discord_destination():
+    token, channel = os.getenv("DISCORD_BOT_TOKEN"), os.getenv("DISCORD_CHANNEL_ID", "")
+    if not token or not re.fullmatch(r"[0-9]{16,22}", channel):
+        raise RuntimeError("Discord 보고 채널 설정을 확인하세요.")
+    try:
+        result = requests.get(f"https://discord.com/api/v10/channels/{channel}",
+                              headers={"Authorization": f"Bot {token}"},
+                              timeout=(8, 15), allow_redirects=False)
+    except requests.RequestException:
+        raise RuntimeError("Discord 채널 조회에 실패했습니다.") from None
+    if not result.ok:
+        raise RuntimeError(f"Discord 채널 조회: HTTP {result.status_code}")
+    print("Discord report destination verified: #" + clean_title(result.json().get("name")))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--send", action="store_true")
@@ -260,6 +302,7 @@ def main():
         print(f"{key}: {status}")
     if not args.send:
         print(content)
+        verify_discord_destination()
         return
     discord(content)
     updated = {**previous, **{key: value for key, value in entries.items() if "error" not in value}}
