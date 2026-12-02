@@ -71,7 +71,23 @@ def spoken(seg):
     return " ".join(read or text for text, read, _ in seg["cues"])
 
 
+VOICES = tuple(v for v in (os.environ.get("SHORTS_FACTORY_VOICE", "Brio"), "Kore") if v)
+
+
 def gemini_voice(ep, path):
+    """기본 Brio(AI Studio 'Quiet and intimate'), 실패하면 Kore로 한 번 더."""
+    last = None
+    for name in dict.fromkeys(VOICES):
+        try:
+            gemini_voice_once(ep, path, name)
+            return name
+        except Exception as error:
+            print(f"::warning::Gemini voice {name} failed ({type(error).__name__}: {str(error)[:160]}).")
+            last = error
+    raise last
+
+
+def gemini_voice_once(ep, path, voice_name):
     from google import genai
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
     result = client.interactions.create(
@@ -84,7 +100,7 @@ def gemini_voice(ep, path):
             }],
         }]}],
         response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000},
-        generation_config={"speech_config": [{"voice": os.environ.get("SHORTS_FACTORY_VOICE", "Kore")}]},
+        generation_config={"speech_config": [{"voice": voice_name}]},
     )
     pcm = base64.b64decode(result.output_audio.data, validate=True)
     if pcm.startswith(b"RIFF"):
@@ -207,6 +223,40 @@ def shots(cues):
     return out
 
 
+@lru_cache
+def shade(height=360):
+    """사진 아래쪽을 어둡게 눌러 첫 장면 문구가 읽히게 하는 그라데이션."""
+    alpha = (np.linspace(0, 1, height) ** 1.6 * 215).astype(np.uint8)
+    layer = Image.new("RGBA", (W, height), (0, 0, 0, 0))
+    layer.putalpha(Image.fromarray(np.repeat(alpha[:, None], W, 1)))
+    return layer
+
+
+def hook_lines(d, text, size, limit):
+    if d.textlength(text, font=bhs(size)) <= limit:
+        return [text]
+    words = text.split()
+    best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+    return [" ".join(words[:best]), " ".join(words[best:])]
+
+
+def hook_card(im, d, text, tag):
+    """첫 장면: 흰 상자 대신 사진 아래 그라데이션 위에 노란 태그 + 외곽선 큰 글씨(왼쪽 정렬)."""
+    layer = shade()
+    im.paste(layer, (0, PANEL + PH - layer.height), layer)
+    lines = hook_lines(d, text, 84, W - 2 * LEFT)
+    size = min(84, *(fitted(d, line, 84, W - 2 * LEFT).size for line in lines))
+    gap = size + 14
+    top = PANEL + PH - 40 - gap * len(lines)
+    tag_font = small(34)
+    tw = d.textlength(tag, font=tag_font)
+    d.rounded_rectangle((LEFT, top - 74, LEFT + tw + 40, top - 20), 27, fill=YELLOW)
+    d.text((LEFT + 20, top - 47), tag, font=tag_font, fill="black", anchor="lm")
+    for k, line in enumerate(lines):
+        d.text((LEFT, top + k * gap), line, font=bhs(size), fill=WHITE,
+               stroke_width=7, stroke_fill="black", anchor="la")
+
+
 def draw(screen, cues, cuts, t):
     i = max(k for k, s in enumerate(cuts) if s[0] <= t + 1e-6)
     a, b, image = cuts[i]
@@ -218,11 +268,7 @@ def draw(screen, cues, cuts, t):
     d = ImageDraw.Draw(im)
     c = max(k for k, q in enumerate(cues) if q[0] <= t + 1e-6)
     if c == 0:
-        f = fitted(d, screen.ep["hook"], 62, 920)
-        half = d.textlength(screen.ep["hook"], font=f) / 2
-        y = PANEL + 560
-        d.rounded_rectangle((540 - half - 26, y - 50, 540 + half + 26, y + 50), 16, fill="white")
-        d.text((540, y), screen.ep["hook"], font=f, fill="black", anchor="mm")
+        hook_card(im, d, screen.ep["hook"], screen.ep.get("tag", "오늘의 이슈"))
     else:
         d.text((540, 1352), cues[c][2], font=fitted(d, cues[c][2], 88, 980), fill=WHITE, anchor="mm")
     return im
@@ -237,8 +283,7 @@ def prepare():
     try:
         if os.environ.get("VOICE_FALLBACK") == "1":
             raise RuntimeError("Fallback requested.")
-        gemini_voice(ep, voice)
-        source = "Gemini"
+        source = "Gemini " + gemini_voice(ep, voice)
     except Exception as error:
         print(f"::warning::Gemini narration unavailable ({type(error).__name__}). Using the bundled voice.")
         voice.write_bytes((root / "voice-fallback.wav").read_bytes())
@@ -324,7 +369,8 @@ def notify():
     ep = json.loads((folder() / "episode.json").read_text(encoding="utf-8"))
     info = json.loads((OUT / "info.json").read_text(encoding="utf-8"))
     note = "" if info["images"] else "\n※ 새 이미지가 없어 기존 사진으로 만든 시안이에요."
-    note += "" if info["voice"] == "Gemini" else "\n※ Gemini 음성을 쓰지 못해 예비 음성을 썼어요."
+    note += (f'\n음성: {info["voice"]}' if info["voice"].startswith("Gemini")
+             else "\n※ Gemini 음성을 쓰지 못해 예비 음성을 썼어요.")
     run = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
     discord(f'**쇼츠공장 시안 · {" ".join(ep["title"])}**\n{now():%Y-%m-%d %H:%M} KST · {info["seconds"]}초'
             f'\n제목: {ep["caption"]}\n고정 댓글: {ep["pinned"]}\n출처: {ep["sources"]}'
