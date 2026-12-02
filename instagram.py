@@ -120,7 +120,7 @@ def stage():
             raise RuntimeError("Instagram did not acknowledge the video upload.")
     record["state"] = "staged"
     save(day, record, sha)
-    timing = "처리 완료 후 공개" if publish_now or datetime.now(KST) >= publish_at else "20:00 이후 공개 예정"
+    timing = "처리 완료 후 공개" if publish_now or datetime.now(KST) >= publish_at else "19:00 이후 공개 예정"
     discord(f'인스타그램 릴스 접수 · {record["title"]} · {timing}')
     if publish_now:
         follow_up(publication_day=day)

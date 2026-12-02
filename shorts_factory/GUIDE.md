@@ -8,5 +8,5 @@
 4. 화면: 왼쪽 위 프로필과 쇼츠공장, 제목 두 줄(흰/노랑), 사진, 자막(Black Han Sans). 화면에 AI 표기와 출처는 넣지 않는다. 업로드할 때 유튜브의 변경·합성 콘텐츠 설정을 켜고, 출처는 고정 댓글에 적는다.
 5. 인물: 20대 중반 이상 성인, 장면에 맞는 옷. 교복이나 미성년 인상은 쓰지 않는다. 첫 장면은 주인공.
 6. 다른 사람의 캐릭터나 짤은 쓰지 않는다.
-7. 새 편: `episodes/YYYY-MM-DD/`에 `episode.json`, `images/01.jpg…`, `voice-fallback.wav`를 올리면 그날 14:00(KST)에 발송된다.
+7. 새 편: `episodes/YYYY-MM-DD/`에 `episode.json`, `images/01.jpg…`, `voice-fallback.wav`를 올리면 그날 16:00(KST)에 발송된다.
 8. 자동 업로드는 하지 않는다. 디스코드에서 검토한 뒤 올린다.

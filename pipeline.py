@@ -25,12 +25,12 @@ STATE_ARTIFACT = "puzzlejam-publication-state"
 REVISED_PREVIEW_LOG = "revised-preview"
 YOUTUBE_TITLE_HASHTAGS = "#shorts #착시 #신기한영상"
 DISCORD_EPOCH_MS = 1420070400000
-PREVIEW_FROM = time(13, 50)  # earliest KST time a scheduled preview may be sent
+PREVIEW_FROM = time(15, 50)  # earliest KST time a scheduled preview may be sent
 
 
 def dates():
     now = datetime.now(KST)
-    return now, datetime.combine(now.date(), time(20), KST)
+    return now, datetime.combine(now.date(), time(19), KST)
 
 
 def json_bytes(value):
@@ -99,7 +99,7 @@ def prepare():
     if catch_up and (late or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"):
         raise RuntimeError("A previous-day preview requires a manual catch-up run.")
     if late and (now < publish_at or now.hour == 23 and now.minute >= 55):
-        raise RuntimeError("A late preview can be sent between 20:00 and 23:55 KST.")
+        raise RuntimeError("A late preview can be sent between 19:00 and 23:55 KST.")
     if not late and now >= publish_at - timedelta(minutes=3):
         raise RuntimeError("Today's review deadline has passed.")
     episode_at = publish_at - timedelta(days=1) if catch_up else publish_at
@@ -128,7 +128,8 @@ def restore_preview():
     video, reel = BUILD / "review.mp4", BUILD / "reel.mp4"
     if file_hash(video) != manifest["video_sha256"] or file_hash(reel) != manifest["reel_sha256"]:
         raise RuntimeError("The original video files failed their integrity check.")
-    manifest.update(run=os.environ["GITHUB_RUN_ID"], revised=True, restored_from=source_run, late=late)
+    manifest.update(run=os.environ["GITHUB_RUN_ID"], revised=True, restored_from=source_run, late=late,
+                    publish_on_approval=late)
     write_preview_files(manifest, video)
 
 
@@ -142,7 +143,7 @@ def package_preview(plan, now, publish_at, video, reel, track, *, late=False):
         "day": publish_at.date().isoformat(),
         "run": os.environ["GITHUB_RUN_ID"],
         "publish_at": publish_at.isoformat(),
-        "publish_on_approval": True,
+        "publish_on_approval": late or publish_at.date() != now.date(),
         "titles": [f"{title} {YOUTUBE_TITLE_HASHTAGS}" for title in plan["title_candidates"]],
         "description": description,
         "comment": plan["youtube_comment"],
@@ -186,10 +187,9 @@ def notify():
     approval_day = review.get("approval_day", day)
     catch_up = approval_day != day
     if os.getenv("GITHUB_EVENT_NAME") in {"schedule", "repository_dispatch"}:
-        # GitHub's scheduler often starts 15-40 minutes late, so a scheduled preview is sent as soon as it is
-        # ready from 13:50 KST instead of waiting for 19:00; the 19:57 approval deadline is unchanged.
+        # Send the scheduled preview as soon as it is ready after the 15:50 KST window opens.
         if now.time() < PREVIEW_FROM:
-            raise RuntimeError("The scheduled preview cannot be sent before 13:50 KST.")
+            raise RuntimeError("The scheduled preview cannot be sent before 15:50 KST.")
     if (approval_day != now.date().isoformat()
             or (late and (now < publish_at or now >= late_deadline(now)))
             or (not late and now >= publish_at - timedelta(minutes=3))):
@@ -199,10 +199,10 @@ def notify():
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
     timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
-              f"19:57까지 승인 · {destinations} 20:00 공개 예정")
+              f"18:57까지 승인 · {destinations} 19:00 공개 예정")
     immediate = catch_up or review.get("publish_on_approval") is True
     if immediate and not late:
-        timing = f"19:57까지 승인 · 승인 후 {destinations} 공개"
+        timing = f"18:57까지 승인 · 승인 후 {destinations} 공개"
     action = "approve-late" if late else "approve"
     if revised:
         init_log()
@@ -242,7 +242,6 @@ def preview_window():
     manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
     late = manual and os.getenv("LATE_PREVIEW") == "1"
     catch_up = manual and os.getenv("CATCH_UP_PREVIOUS") == "1"
-    send_at = datetime.combine(now.date(), time(19), KST)
     if late:
         open_now = publish_at <= now < late_deadline(now)
     else:
@@ -518,7 +517,7 @@ def publish():
     confirmed = schedule_matches(status, publish_at)
     log["state"] = "scheduled" if confirmed else "schedule_unconfirmed"
     write_log(day, log, sha)
-    discord(f"20:00 YouTube 예약 확인 · {title}" if confirmed else
+    discord(f"19:00 YouTube 예약 확인 · {title}" if confirmed else
             f"YouTube 업로드 완료 · 공개 예약 확인 필요 · {title}")
     if not confirmed:
         raise RuntimeError("YouTube returned a video but did not confirm the requested schedule.")

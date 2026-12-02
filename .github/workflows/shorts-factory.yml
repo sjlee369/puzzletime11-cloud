@@ -2,9 +2,9 @@ name: Shorts Factory preview
 
 on:
   repository_dispatch:
-    types: [puzzlejam-preview] # Cloudflare: 13:53 and 14:10 KST
+    types: [puzzlejam-preview] # Cloudflare: 15:53 and 16:10 KST
   schedule:
-    - cron: '23 * * * *' # Backup only. Runs outside 13:50-23:00 KST skip
+    - cron: '23 * * * *' # Backup only. Runs outside 15:50-23:00 KST skip
   workflow_dispatch:
     inputs:
       episode_date:

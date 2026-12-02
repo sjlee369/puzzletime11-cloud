@@ -1,6 +1,6 @@
 # 퍼즐잠깐 · 디스코드 시안 승인과 YouTube 게시
 
-GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 시안을 제작합니다. 한국 시간 오후 7시쯤 Discord에 시안을 전송합니다. 지정된 계정이 오후 7시 57분 전까지 **승인 후 공개**를 누르면 YouTube 쇼츠와 연결된 Instagram 릴스의 업로드와 공개를 바로 시작합니다. 각 파일은 승인한 시안에 기록된 해시를 사용해 확인합니다. 공개가 확인되면 각 채널 계정으로 첫 댓글을 남깁니다.
+GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 시안을 제작합니다. 한국 시간 오후 4시쯤 Discord에 시안을 전송합니다. 지정된 계정이 18:57 전에 **이 영상 승인**을 누르면 YouTube 쇼츠를 19:00에 예약 공개하고, 연결된 Instagram 릴스는 19:00 이후 처리가 완료되는 대로 공개합니다. 각 파일은 승인한 시안에 기록된 해시를 사용해 확인합니다. 공개가 확인되면 각 채널 계정으로 첫 댓글을 남깁니다.
 
 > GitHub Actions와 Cloudflare Workers에서 실행하므로 연결을 끝낸 뒤에는 PC를 꺼도 됩니다. GitHub 실행 대기와 각 플랫폼의 영상 처리 시간에 따라 시안 발송과 실제 공개까지 시간이 걸릴 수 있습니다.
 
@@ -72,16 +72,16 @@ YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query
 
 **Verify Puzzlejam connections**에서 `discord`를 선택하면 시안 채널에 **연결 확인** 버튼을 보냅니다. 당일 해당 버튼을 누르면 Discord, Cloudflare, GitHub 순서로 검증한 뒤 그 채널에 결과를 알립니다. 이 작업에는 YouTube 인증과 배경음이 필요하지 않습니다.
 
-1. 한국 시간 19:57 전에 Actions의 **Prepare and send Shorts preview → Run workflow**로 수동 시안을 보냅니다. 디스코드에서 첨부 MP4, 제목, 날짜를 확인합니다. 승인 버튼을 누르면 업로드와 공개를 시작합니다.
-2. Actions의 **Publish approved Shorts**와 디스코드의 공개 확인 메시지에서 결과를 확인합니다. 정상 공개 후 각 플랫폼에 댓글이 달립니다. 필요하면 **Check YouTube publication and add comment**를 당일 오후 8시 이후 수동으로 실행할 수 있습니다.
+1. 한국 시간 18:57 전에 Actions의 **Prepare and send Shorts preview → Run workflow**로 수동 시안을 보냅니다. 디스코드에서 첨부 MP4, 제목, 날짜를 확인합니다. 승인 버튼을 누르면 업로드를 시작합니다. 19:00부터 23:55 전까지는 `late_preview` 옵션으로 늦은 시안을 보내고, 승인 후 공개를 바로 시작할 수 있습니다.
+2. Actions의 **Publish approved Shorts**와 디스코드의 공개 확인 메시지에서 결과를 확인합니다. 정상 공개 후 각 플랫폼에 댓글이 달립니다. 필요하면 **Check YouTube publication and add comment**를 당일 오후 7시 이후 수동으로 실행할 수 있습니다.
 3. 매일 실행하려면 `PUZZLEJAM_SCHEDULE_ENABLED=1`을 설정합니다. 수동 시안을 여러 번 보내도 같은 날 영상은 한 건만 업로드합니다. 승인 이후 연결이 끊겨 게시 기록이 `uploading`에서 멈추면 YouTube Studio에서 해당 날짜 영상을 확인합니다. 상태가 불확실한 동안 중복 업로드는 막힙니다.
 
 ## 5. Instagram 릴스 연결
 
 1. Meta 앱의 Instagram API with Unified Login에 `@puzzletime11` 프로페셔널 계정만 지정합니다. `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` 권한을 부여합니다. Meta가 발급한 토큰의 만료 설정은 앱 대시보드에서 확인합니다.
 2. GitHub Secret에 `INSTAGRAM_ACCESS_TOKEN`, Variable에 `INSTAGRAM_ACCOUNT_ID`를 각각 등록합니다. **Publish and verify Instagram Reels → Run workflow → verify**를 실행해 계정과 게시 권한을 확인합니다.
-3. 검증이 끝나면 `PUZZLEJAM_INSTAGRAM_ENABLED=1`을 추가합니다. 이후 승인한 새 시안의 릴스 파일을 Meta에 전송합니다. GitHub Actions가 오후 8시 이후 컨테이너를 발행하고, 공개 상태와 댓글을 확인해 Discord에 알립니다.
-4. 릴스가 오후 8시 이후에도 처리 중이면 다음 실행에서 동일한 컨테이너를 확인합니다. 같은 날 공개된 영상에는 동일한 댓글을 한 번만 남깁니다. 공개 시각은 GitHub Actions 실행과 Meta의 영상 처리 시간에 따라 늦어질 수 있습니다.
+3. 검증이 끝나면 `PUZZLEJAM_INSTAGRAM_ENABLED=1`을 추가합니다. 이후 승인한 새 시안의 릴스 파일을 Meta에 전송합니다. GitHub Actions가 오후 7시 이후 컨테이너를 발행하고, 공개 상태와 댓글을 확인해 Discord에 알립니다.
+4. 릴스가 오후 7시 이후에도 처리 중이면 다음 실행에서 동일한 컨테이너를 확인합니다. 같은 날 공개된 영상에는 동일한 댓글을 한 번만 남깁니다. 공개 시각은 GitHub Actions 실행과 Meta의 영상 처리 시간에 따라 늦어질 수 있습니다.
 
 [Meta 계정 인증](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) · [Meta 릴스 게시](https://developers.facebook.com/documentation/instagram-platform/content-publishing) · [음원 라이선스](https://creativecommons.org/publicdomain/zero/1.0/)
 

@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = ROOT / "build" / "shorts-factory"
 KST = timezone(timedelta(hours=9), "KST")
-SEND_AT = time(14, 0)
+SEND_AT = time(16, 0)
 LOG = "shorts-factory-log"
 W, H, FPS = 1080, 1920, 30
 PANEL, PH, LEFT = 478, 758, 48
@@ -288,7 +288,7 @@ def window():
         print("::notice::No Shorts Factory episode for this date.")
         return
     if not manual:
-        if not time(13, 50) <= t.time() < time(23, 0):
+        if not time(15, 50) <= t.time() < time(23, 0):
             print(f"::notice::Skipped at {t:%H:%M} KST, outside the delivery window.")
             return
         sys.path.insert(0, str(ROOT))

@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 const discordApi = "https://discord.com/api/v10";
 const approvalPattern = /^(approve|approve-late|check|science-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
-const previewCrons = new Set(["53 4 * * *", "10 5 * * *"]);
+const previewCrons = new Set(["53 6 * * *", "10 7 * * *"]);
 
 function fromHex(hex) {
   if (!hex || !/^(?:[a-fA-F0-9]{2})+$/.test(hex)) throw new Error("Invalid hex");
@@ -29,9 +29,9 @@ function approvalOpen(day, action) {
   if (new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) !== day) return false;
   if (action === "check" || action === "science-approve") return true;
   if (action === "approve-late") {
-    return now >= Date.parse(`${day}T20:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);
+    return now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);
   }
-  return now < Date.parse(`${day}T19:57:00+09:00`);
+  return now < Date.parse(`${day}T18:57:00+09:00`);
 }
 
 async function dispatchToGitHub(env, eventType, payload) {
