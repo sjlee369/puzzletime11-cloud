@@ -10,6 +10,7 @@ import wave
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 import dog_model
+import sdf_points
 
 MODEL = 'gemini-3.8-flash-tts'
 
@@ -19,6 +20,8 @@ CENTER_X, CENTER_Y = 520, 451
 PERIOD = 150
 VOICE_OFFSETS = (.24, 4.40, 8.85, 13.60)
 VOICE_SLOTS = (2.85, 3.9, 3.9, 2.2)
+SDF_START = date(2026, 12, 3)
+SDF_ROTATION = ("rabbit", "whale", "turtle", "bear", "fox", "duck", "penguin", "dino")  # owl: shape not readable yet
 OBJECTS = (
     ("강아지", None, "dog"),
     ("사람", None, "human"),
@@ -77,23 +80,31 @@ def background(accent):
 
 def episode(day):
     offset = (day - date(2026, 1, 1)).days
-    subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
-    name, profile, detail = OBJECTS[subject_index]
-    if day == date(2026, 11, 28):
-        name, profile, detail = "우산", None, "umbrella"
+    if day >= SDF_START:
+        detail = SDF_ROTATION[(day - SDF_START).days % len(SDF_ROTATION)]
+        model = sdf_points.load_model(detail)
+        name, profile, subject_emoji = model.NAME, None, model.EMOJI
+        color = PALETTES[model.PALETTE_INDEX]
+    else:
+        subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
+        name, profile, detail = OBJECTS[subject_index]
+        if day == date(2026, 11, 28):
+            name, profile, detail = "우산", None, "umbrella"
+        subject_emoji = OBJECT_EMOJIS[name]
+        color = PALETTES[(offset // len(OBJECTS) + offset) % len(PALETTES)]
     first = (
         f"{name}, 어느 쪽으로 돌고 있나요?",
         f"지금 이 {name}, 어느 쪽으로 보이나요?",
         f"{name}의 회전 방향을 바꿔 볼까요?",
     )[offset % 3]
     title_base = f"이 {name}, 반대로 돌게 할 수 있나요?"
-    title_candidates = [f"{title_base} {emoji}" for emoji in (OBJECT_EMOJIS[name], "✨", "👀")]
+    title_candidates = [f"{title_base} {emoji}" for emoji in (subject_emoji, "✨", "👀")]
     return {
         "subject": name,
         "profile": profile,
         "detail": detail,
         "seed": day.toordinal(),
-        "color": PALETTES[(offset // len(OBJECTS) + offset) % len(PALETTES)],
+        "color": color,
         "title": title_candidates[0],
         "title_candidates": title_candidates,
         "youtube_comment": YOUTUBE_COMMENT,
@@ -330,8 +341,10 @@ def profile_points(plan, rng):
 
 
 def points(plan):
-    rng = np.random.default_rng(plan["seed"])
     kind = plan["detail"]
+    if kind in sdf_points.MODEL_NAMES:
+        return sdf_points.points(plan)
+    rng = np.random.default_rng(plan["seed"])
     if plan["profile"] is not None:
         xyz, marker = profile_points(plan, rng)
     elif kind == "dog":

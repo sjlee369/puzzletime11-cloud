@@ -10,6 +10,13 @@ on:
         options:
           - dino
           - penguin
+          - rabbit
+          - whale
+          - owl
+          - turtle
+          - bear
+          - fox
+          - duck
 
 permissions:
   contents: read
