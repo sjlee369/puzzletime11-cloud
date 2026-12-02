@@ -4,7 +4,10 @@ from importlib import import_module
 
 import numpy as np
 
-MODEL_NAMES = ("dino", "penguin", "rabbit", "whale", "owl", "turtle", "bear", "fox", "duck")
+MODEL_NAMES = (
+    "dino", "penguin", "rabbit", "whale", "owl", "turtle", "bear", "fox", "duck",
+    "elephant", "giraffe", "snail", "deer", "squirrel", "frog",
+)
 
 
 def load_model(name):

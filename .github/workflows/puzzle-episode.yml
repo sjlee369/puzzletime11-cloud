@@ -17,6 +17,12 @@ on:
           - bear
           - fox
           - duck
+          - elephant
+          - giraffe
+          - snail
+          - deer
+          - squirrel
+          - frog
 
 permissions:
   contents: read

@@ -21,7 +21,11 @@ PERIOD = 150
 VOICE_OFFSETS = (.24, 4.40, 8.85, 13.60)
 VOICE_SLOTS = (2.85, 3.9, 3.9, 2.2)
 SDF_START = date(2026, 12, 3)
-SDF_ROTATION = ("rabbit", "whale", "turtle", "bear", "fox", "duck", "penguin", "dino")  # owl: shape not readable yet
+SDF_ROTATION = (
+    "rabbit", "whale", "turtle", "bear", "fox", "duck",
+    "owl", "elephant", "giraffe", "snail", "deer", "squirrel", "frog",
+    "penguin", "dino",
+)
 OBJECTS = (
     ("강아지", None, "dog"),
     ("사람", None, "human"),
