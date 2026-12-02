@@ -67,6 +67,10 @@ def find_previews(kind):
     if day != now.date().isoformat() or not (draft / "staged.json").is_file():
         print("오늘 날짜의 과학잠깐 시안이 없습니다.")
         return
+    if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        print("수동 실행이라 지금 바로 시안을 보냅니다.")
+        output(day=day, ready=1)
+        return
     target = "1553" if now.time() < time(15, 50) else "1600"
     wait = (publish_time(day, target) - now).total_seconds()
     if wait > 15 * 60:
