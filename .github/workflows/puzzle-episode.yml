@@ -2,6 +2,14 @@ name: Puzzle episode (Codex model)
 
 on:
   workflow_dispatch:
+    inputs:
+      model:
+        description: 3D model for the episode
+        type: choice
+        default: dino
+        options:
+          - dino
+          - penguin
 
 permissions:
   contents: read
@@ -29,6 +37,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python puzzle_episode.py
         env:
+          PUZZLE_MODEL: ${{ inputs.model }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - uses: actions/upload-artifact@v4
         with:

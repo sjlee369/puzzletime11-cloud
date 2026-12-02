@@ -358,9 +358,9 @@ def points(plan):
     return xyz, rgb, radii, marker, kind
 
 
-def tile(cloud, phase):
+def tile(cloud, phase, *, start_angle=.55):
     xyz, colors, radius, marker, kind = cloud
-    angle = (phase % PERIOD) / PERIOD * tau + .55
+    angle = (phase % PERIOD) / PERIOD * tau + start_angle
     cosine, sine = cos(angle), sin(angle)
     elevation = .23 if kind in ("human", "cat") else .29
 

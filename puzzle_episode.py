@@ -1,8 +1,9 @@
-"""오늘 편을 Codex가 만든 공룡 모델로 렌더하고, 기존 승인 절차(pipeline.notify)로 보낸다."""
+"""선택한 3D 모델로 오늘 편을 렌더하고 기존 승인 절차로 보낸다."""
 import base64
 import os
 import sys
 import wave
+from importlib import import_module
 from pathlib import Path
 from time import sleep
 
@@ -10,23 +11,29 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT), str(ROOT / "shorts_factory")]
-import dino_model as dino
-
-NAME, EMOJI = "공룡", "🦖"
+MODEL_NAMES = ("dino", "penguin")
 
 
-def surface(rng, count=28000, grid=4.4):
+def load_model(name):
+    if name not in MODEL_NAMES:
+        raise ValueError(f"Unknown puzzle model {name!r}. Choose from {', '.join(MODEL_NAMES)}.")
+    return import_module(f"{name}_model")
+
+
+def surface(rng, count=28000, grid=4.4, *, model=None):
+    if model is None:
+        model = load_model(os.environ.get("PUZZLE_MODEL", "dino"))
     parts = []
     total = 0
-    (x0, x1), (y0, y1), (z0, z1) = dino.BOUNDS
+    (x0, x1), (y0, y1), (z0, z1) = model.BOUNDS
     eye = np.eye(3)
     while total < count * 2.2:
         p = np.stack([rng.uniform(x0, x1, 400000), rng.uniform(y0, y1, 400000), rng.uniform(z0, z1, 400000)], 1)
-        p = p[np.abs(dino.sdf(p)) < 5]
+        p = p[np.abs(model.sdf(p)) < 5]
         for _ in range(4):
-            g = np.stack([(dino.sdf(p + eye[i]) - dino.sdf(p - eye[i])) / 2 for i in range(3)], 1)
-            p = p - (dino.sdf(p) / np.maximum((g * g).sum(1), .05))[:, None] * g
-        p = p[np.abs(dino.sdf(p)) < .6]
+            g = np.stack([(model.sdf(p + eye[i]) - model.sdf(p - eye[i])) / 2 for i in range(3)], 1)
+            p = p - (model.sdf(p) / np.maximum((g * g).sum(1), .05))[:, None] * g
+        p = p[np.abs(model.sdf(p)) < .6]
         parts.append(p)
         total += len(p)
     xyz = np.concatenate(parts)
@@ -37,8 +44,10 @@ def surface(rng, count=28000, grid=4.4):
 
 
 def points(plan):
+    kind = plan["detail"]
+    model = load_model(kind)
     rng = np.random.default_rng(plan["seed"])
-    xyz = surface(rng)
+    xyz = surface(rng, model=model)
     white, accent = np.array((236, 243, 255)), np.array(plan["color"])
     tint = rng.choice((.05, .21, .69), len(xyz), p=(.62, .22, .16))[:, None]
     lum = rng.uniform(.50, 1.0, (len(xyz), 1))
@@ -47,20 +56,24 @@ def points(plan):
     radii[spark] += .8
     lum[spark] += .25
     rgb = ((white + (accent - white) * tint) * lum).astype(np.float32)
-    target = np.array(dino.MARKER_TARGET, float)
+    target = np.array(model.MARKER_TARGET, float)
     marker = xyz[np.argmin(((xyz - target) ** 2).sum(1))]
-    center = np.array(dino.CENTER, float)
+    center = np.array(model.CENTER, float)
     print(len(xyz), "points")
-    return xyz - center, rgb, radii, tuple(marker - center), "dino"
+    return xyz - center, rgb, radii, tuple(marker - center), kind
 
 
-def make_plan(day):
+def make_plan(day, model_name=None):
     import render_short as rs
+    if model_name is None:
+        model_name = os.environ.get("PUZZLE_MODEL", "dino")
+    model = load_model(model_name)
     plan = rs.episode(day)
-    base = f"이 {NAME}, 반대로 돌게 할 수 있나요?"
-    plan.update(subject=NAME, detail="dino", profile=None, color=rs.PALETTES[2],
-                title=f"{base} {EMOJI}", title_candidates=[f"{base} {e}" for e in (EMOJI, "✨", "👀")],
-                speech=[f"{NAME}, 어느 쪽으로 돌고 있나요?", *plan["speech"][1:]])
+    base = f"이 {model.NAME}, 반대로 돌게 할 수 있나요?"
+    plan.update(subject=model.NAME, detail=model_name, profile=None, color=rs.PALETTES[model.PALETTE_INDEX],
+                title=f"{base} {model.EMOJI}",
+                title_candidates=[f"{base} {e}" for e in (model.EMOJI, "✨", "👀")],
+                speech=[f"{model.NAME}, 어느 쪽으로 돌고 있나요?", *plan["speech"][1:]])
     return plan
 
 

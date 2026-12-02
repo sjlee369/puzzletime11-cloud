@@ -2,6 +2,10 @@
 import numpy as np
 from puzzle_sample import capsule, ellipsoid, smooth
 
+NAME = "공룡"
+EMOJI = "🦖"
+PALETTE_INDEX = 2
+
 
 def squash(p, k):
     q = p.copy()
