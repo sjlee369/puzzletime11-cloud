@@ -34,6 +34,11 @@ def ellipsoid(p, c, r, tilt=0.0):
     return k0 * (k0 - 1) / np.maximum(k1, 1e-6)
 
 
+def rounded_box(p, center, half_size, radius):
+    q = np.abs(p - center) - (np.asarray(half_size) - radius)
+    return np.linalg.norm(q.clip(min=0), axis=1) + np.minimum(q.max(axis=1), 0) - radius
+
+
 def smooth(a, b, k):
     h = np.clip(.5 + .5 * (b - a) / k, 0, 1)
     return b + (a - b) * h - k * h * (1 - h)

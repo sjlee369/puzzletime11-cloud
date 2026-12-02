@@ -23,6 +23,10 @@ on:
           - deer
           - squirrel
           - frog
+          - chair
+          - car
+          - airplane
+          - rocket
 
 permissions:
   contents: read

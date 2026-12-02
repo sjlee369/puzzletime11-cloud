@@ -24,7 +24,7 @@ SDF_START = date(2026, 12, 3)
 SDF_ROTATION = (
     "rabbit", "whale", "turtle", "bear", "fox", "duck",
     "owl", "elephant", "giraffe", "snail", "deer", "squirrel", "frog",
-    "penguin", "dino",
+    "chair", "car", "airplane",  # rocket: nearly identical from every angle, weak rotation cue
 )
 OBJECTS = (
     ("강아지", None, "dog"),

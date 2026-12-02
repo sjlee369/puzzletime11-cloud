@@ -7,6 +7,7 @@ import numpy as np
 MODEL_NAMES = (
     "dino", "penguin", "rabbit", "whale", "owl", "turtle", "bear", "fox", "duck",
     "elephant", "giraffe", "snail", "deer", "squirrel", "frog",
+    "chair", "car", "airplane", "rocket",
 )
 
 
@@ -33,7 +34,13 @@ def surface(rng, count=28000, grid=4.4, *, model=None):
         parts.append(p)
         total += len(p)
     xyz = np.concatenate(parts)
-    xyz = xyz[rng.permutation(len(xyz))]
+    weight = getattr(model, "surface_weight", None)
+    if weight is None:
+        xyz = xyz[rng.permutation(len(xyz))]
+    else:
+        # Weighted random order preserves grid spacing while preferring denser regions.
+        order = np.argsort(rng.exponential(size=len(xyz)) / weight(xyz))
+        xyz = xyz[order]
     # Compact models can occupy too few cells at the starting resolution.
     while True:
         cell = np.floor(xyz / grid).astype(np.int64)
