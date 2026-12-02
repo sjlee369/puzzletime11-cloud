@@ -1,7 +1,12 @@
 const encoder = new TextEncoder();
 const discordApi = "https://discord.com/api/v10";
-const approvalPattern = /^(approve|approve-late|check|science-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
-const previewCrons = new Set(["53 6 * * *", "10 7 * * *"]);
+const approvalPattern = /^(approve|approve-late|check|science-approve|sf-approve|science-yt-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
+const scheduledEvents = new Map([
+  ["53 6 * * *", ["puzzlejam-preview"]],
+  ["10 7 * * *", ["puzzlejam-preview"]],
+  ["0,10 10 * * *", ["puzzlejam-instagram-release", "science-comment"]],
+  ["5 23,8,10,12 * * *", ["shorts-factory-comment"]],
+]);
 
 function fromHex(hex) {
   if (!hex || !/^(?:[a-fA-F0-9]{2})+$/.test(hex)) throw new Error("Invalid hex");
@@ -26,8 +31,16 @@ function reply(content) {
 
 function approvalOpen(day, action) {
   const now = Date.now();
+  if (action === "sf-approve") {
+    const start = Date.parse(`${day}T00:00:00+09:00`) - 86400000;
+    return now >= start && now < Date.parse(`${day}T21:50:00+09:00`);
+  }
   if (new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) !== day) return false;
   if (action === "check" || action === "science-approve") return true;
+  if (action === "science-yt-approve") {
+    return now < Date.parse(`${day}T18:57:00+09:00`) ||
+      (now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`));
+  }
   if (action === "approve-late") {
     return now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);
   }
@@ -63,10 +76,14 @@ async function dispatch(env, event, payload, action) {
     if (check) fields.unshift("check");
     if (late) fields.unshift("late");
     if (science) fields.unshift("science");
+    if (action === "sf-approve") fields.unshift("sf");
+    if (action === "science-yt-approve") fields.unshift("science-yt");
     const bytes = encoder.encode(fields.join("|"));
     const proof = Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", secret, bytes)),
       (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const eventType = science ? "science-reel-approved"
+    const eventType = action === "sf-approve" ? "shorts-factory-approved"
+      : action === "science-yt-approve" ? "science-yt-approved"
+      : science ? "science-reel-approved"
       : check ? "puzzlejam-approval-check" : late ? "puzzlejam-approved-late" : "puzzlejam-approved";
     await dispatchToGitHub(env, eventType, { ...payload, proof });
   } catch (error) {
@@ -84,7 +101,7 @@ async function dispatch(env, event, payload, action) {
 
 export default {
   async scheduled(controller, env) {
-    await dispatchToGitHub(env, previewCrons.has(controller.cron) ? "puzzlejam-preview" : "puzzlejam-instagram-release");
+    await Promise.all((scheduledEvents.get(controller.cron) ?? []).map(event => dispatchToGitHub(env, event)));
   },
 
   async fetch(request, env, context) {

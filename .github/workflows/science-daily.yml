@@ -1,0 +1,123 @@
+name: Science daily YouTube reviews
+on:
+  workflow_dispatch:
+    inputs:
+      publish_date:
+        description: Publication date (YYYY-MM-DD), default today KST
+        type: string
+      check_comments:
+        description: Check published videos and post any pending first comments
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [science-preview, science-yt-approved, science-comment]
+  schedule:
+    - cron: '53 6 * * *' # 15:53 KST
+    - cron: '0 15 * * *' # 00:00 KST, retry pending comments
+
+permissions:
+  contents: write
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+  DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
+  DISCORD_APPROVER_ID: ${{ vars.DISCORD_APPROVER_ID }}
+
+jobs:
+  preview:
+    if: github.event.action != 'science-yt-approved' && github.event.action != 'science-comment' && github.event.schedule != '0 15 * * *' && !inputs.check_comments
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    concurrency:
+      group: science-daily-preview
+      cancel-in-progress: false
+    env:
+      PUBLISH_DATE: ${{ inputs.publish_date }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: plan
+        run: python daily_video.py science find
+      - if: steps.plan.outputs.ready == '1'
+        run: python -m pip install 'requests>=2.32,<3'
+      - id: package
+        if: steps.plan.outputs.ready == '1'
+        run: python daily_video.py science package
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.ready == '1'
+        with:
+          name: science-yt-review-${{ steps.package.outputs.fingerprint }}
+          path: |
+            build/daily-video/video.mp4
+            build/daily-video/review.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - run: python daily_video.py science notify
+        if: steps.plan.outputs.ready == '1'
+
+  publish:
+    if: github.event.action == 'science-yt-approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: science-daily-approval-${{ github.event.client_payload.day }}
+      cancel-in-progress: false
+    outputs:
+      late: ${{ steps.publish.outputs.late }}
+    env:
+      SCIENCE_YOUTUBE_OAUTH_JSON: ${{ secrets.SCIENCE_YOUTUBE_OAUTH_JSON }}
+      SCIENCE_CHANNEL_ID: ${{ vars.SCIENCE_CHANNEL_ID }}
+      APPROVAL_SIGNING_KEY: ${{ secrets.APPROVAL_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python daily_video.py science authorize
+      - uses: actions/download-artifact@v4
+        with:
+          name: science-yt-review-${{ github.event.client_payload.fingerprint }}
+          run-id: ${{ github.event.client_payload.run }}
+          github-token: ${{ github.token }}
+          path: build/daily-video
+      - run: python -m pip install 'google-api-python-client>=2,<3' 'requests>=2.32,<3'
+      - id: publish
+        run: python daily_video.py science publish
+      - if: failure() && steps.publish.outcome == 'failure'
+        run: python -c "from pipeline import discord; discord('과학잠깐 승인 처리 중 오류가 발생했습니다. GitHub Actions 실행 기록을 확인해 주세요.')"
+
+  comment:
+    if: ${{ !cancelled() && (github.event.action == 'science-comment' || github.event.schedule == '0 15 * * *' || inputs.check_comments || needs.publish.outputs.late == '1') }}
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: science-daily-comments
+      cancel-in-progress: false
+    env:
+      SCIENCE_YOUTUBE_OAUTH_JSON: ${{ secrets.SCIENCE_YOUTUBE_OAUTH_JSON }}
+      SCIENCE_CHANNEL_ID: ${{ vars.SCIENCE_CHANNEL_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'google-api-python-client>=2,<3' 'requests>=2.32,<3'
+      - run: python daily_video.py science comment
+      - if: ${{ !cancelled() && vars.SCIENCE_INSTAGRAM_ENABLED == '1' }}
+        run: python daily_video.py science release-reel
+        env:
+          SCIENCE_INSTAGRAM_ENABLED: ${{ vars.SCIENCE_INSTAGRAM_ENABLED }}
+          SCIENCE_INSTAGRAM_ACCESS_TOKEN: ${{ secrets.SCIENCE_INSTAGRAM_ACCESS_TOKEN }}
+          SCIENCE_INSTAGRAM_ACCOUNT_ID: ${{ vars.SCIENCE_INSTAGRAM_ACCOUNT_ID }}
+          SCIENCE_INSTAGRAM_USERNAME: ${{ vars.SCIENCE_INSTAGRAM_USERNAME }}

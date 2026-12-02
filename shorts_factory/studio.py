@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import wave
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from time import sleep
@@ -20,6 +20,7 @@ OUT = ROOT / "build" / "shorts-factory"
 KST = timezone(timedelta(hours=9), "KST")
 SEND_AT = time(16, 0)
 LOG = "shorts-factory-log"
+SLOTS = ("0800", "1700", "1900", "2100")
 W, H, FPS = 1080, 1920, 30
 PANEL, PH, LEFT = 478, 758, 48
 WHITE, YELLOW, GREY = "#FFFFFF", "#FFD046", "#ACB2AC"
@@ -38,7 +39,12 @@ def now():
 
 
 def folder():
-    return HERE / "episodes" / (os.environ.get("EPISODE_DATE") or now().date().isoformat())
+    day = date.fromisoformat(os.environ.get("EPISODE_DATE") or now().date().isoformat()).isoformat()
+    slot = os.environ.get("EPISODE_SLOT")
+    root = HERE / "episodes" / day
+    if slot and slot not in SLOTS:
+        raise RuntimeError("Unknown Shorts Factory time slot.")
+    return root / slot if slot else root
 
 
 @lru_cache
@@ -284,6 +290,9 @@ def window():
     """오늘 에피소드가 있고, 보낼 시간이며, 아직 보내지 않았을 때만 open=1."""
     t = now()
     manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if any((folder() / slot).is_dir() for slot in SLOTS):
+        print("::notice::Slot folders take precedence over the single episode.")
+        return
     if not (folder() / "episode.json").is_file():
         print("::notice::No Shorts Factory episode for this date.")
         return
@@ -302,6 +311,8 @@ def window():
 
 
 def notify():
+    if any((folder() / slot).is_dir() for slot in SLOTS):
+        return
     sys.path.insert(0, str(ROOT))
     from pipeline import discord, init_log, read_log, write_log
     day = folder().name

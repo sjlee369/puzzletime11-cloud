@@ -85,6 +85,22 @@ YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query
 
 [Meta 계정 인증](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) · [Meta 릴스 게시](https://developers.facebook.com/documentation/instagram-platform/content-publishing) · [음원 라이선스](https://creativecommons.org/publicdomain/zero/1.0/)
 
+## 쇼츠공장 예약 공개
+
+- `shorts_factory/episodes/YYYY-MM-DD/` 아래에 `0800`, `1700`, `1900`, `2100` 폴더를 만들고 슬롯마다 `episode.json`, `images/`, 선택 `voice-fallback.wav`를 넣습니다. 날짜는 공개일입니다. 파일 규칙과 YouTube 메타데이터는 [쇼츠공장 제작 지침](shorts_factory/GUIDE.md)을 참고하세요.
+- 기본 브랜치에 에피소드가 있으면 22:17 KST에 다음 날 슬롯별 시안을 만들고 Discord에 보냅니다. **Shorts Factory daily YouTube reviews**에서 공개일을 입력해 실행하거나 `shorts-factory-batch` dispatch로도 시작할 수 있습니다.
+- 승인 마감은 07:50, 16:50, 18:50, 20:50 KST입니다. 마감 전에 누른 승인 작업이 공개 시각 이후 시작되면 바로 공개합니다. Worker는 공개 후 5분에 첫 댓글 확인을 요청합니다. 다시 확인하려면 **Shorts Factory first comments**를 실행합니다.
+- `SHORTS_FACTORY_YOUTUBE_OAUTH_JSON`에는 쇼츠공장 계정의 `youtube_login.py` 출력 JSON을 등록합니다. 기본 확인 채널은 `UC9a0USI3s-RZU0vAHVZ1F0Q`입니다.
+
+## 과학잠깐 로컬 스테이징과 공개
+
+1. 노트북에서 Python 3.12로 `python -m pip install -r requirements.txt`를 실행합니다. `SCIENCE_YOUTUBE_OAUTH_FILE`에 과학잠깐 OAuth JSON 파일 경로를 지정합니다. 같은 계정 JSON을 Actions secret `SCIENCE_YOUTUBE_OAUTH_JSON`에 등록합니다. 기본 확인 채널은 `UCDoO01RJE5DUYbURT3YuTQQ`입니다.
+2. 에피소드 폴더에 `main.mp4`, `shorts.mp4`, 선택 `thumb.jpg`, `meta.json`을 만듭니다. 메타데이터 키는 `main_title`, `main_description`, `shorts_title`, `shorts_description`, `comment`, `tags`(문자열 배열), `publish_date`(`YYYY-MM-DD`), 선택 `containsSyntheticMedia`(기본 `false`)입니다. 설명에 출처를 넣고, 첫 댓글은 주제에 대한 의견을 질문한 뒤 “댓글 남겨 주세요”로 끝냅니다.
+3. `python science_local.py stage <에피소드폴더>`를 실행하면 비공개 영상 ID를 로컬 `staged.json`에 기록합니다. 같은 파일로 다시 실행하면 ID가 기록된 영상은 건너뜁니다. 쇼츠 설명에는 본편 주소가 붙습니다.
+4. 시안을 전달하려면 운영 저장소에서 `main`을 체크아웃한 상태로 `python science_local.py stage <에피소드폴더> --push`를 실행합니다. 이 옵션은 `science-drafts/<공개일>/`의 8 MiB 이하 쇼츠 미리보기와 두 JSON 파일을 커밋·푸시하고 `science-preview` dispatch를 보냅니다. 원본 영상은 노트북에 남습니다. `origin`은 GitHub 저장소이며 Git Credential Manager에 저장소 dispatch 권한이 있는 HTTPS 자격 증명이 있어야 합니다.
+5. 정기 시안은 15:53 KST에 시작해 16:00에 발송합니다. 15:50 전 시작한 dispatch는 15:53까지 최대 15분 기다리며, 더 이른 초안은 정기 실행이 처리합니다. 18:57 전 승인하면 두 영상이 19:00에 예약 공개됩니다. 19:00~23:55 사이 승인은 즉시 공개합니다. **Science daily YouTube reviews**에서 `check_comments`를 선택하면 공개 확인과 첫 댓글을 다시 시도합니다.
+6. `SCIENCE_INSTAGRAM_ENABLED=1`이면 같은 승인 아티팩트의 쇼츠 미리보기를 기존 `science_reels.py`로 공개 시각 이후 릴스 게시에 사용합니다. 과학잠깐 Instagram 연결 검증과 토큰 설정을 마친 뒤 활성화하세요.
+
 ## 공식 문서
 
 - [GitHub Actions 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) · [저장소 dispatch API](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)

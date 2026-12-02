@@ -172,6 +172,13 @@ def publish():
         review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]
     ) != (event["day"], event["run"], event["fingerprint"]):
         raise RuntimeError("The video or caption does not match the approved science preview.")
+    publish_review(review, video)
+
+
+def publish_review(review, video):
+    media_hash = file_hash(video)
+    if review["video_sha256"] != media_hash:
+        raise RuntimeError("The Reel file does not match the approved hash.")
     handle, target = destination()
     if (target, handle) != (review["account"], review["username"]):
         raise RuntimeError("The science Reel account changed since the Discord preview.")

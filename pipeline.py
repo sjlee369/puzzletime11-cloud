@@ -281,11 +281,9 @@ def send_approval_check():
     ])
 
 
-def approval(*, check=False):
+def signed_approval(event_type, prefix=None):
     document = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-    kind = document.get("action")
-    late = not check and kind == "puzzlejam-approved-late"
-    if not late and kind != ("puzzlejam-approval-check" if check else "puzzlejam-approved"):
+    if document.get("action") != event_type:
         raise RuntimeError("Unexpected GitHub approval event type.")
     event = document["client_payload"]
     patterns = {
@@ -296,10 +294,8 @@ def approval(*, check=False):
     if any(not isinstance(event.get(key), str) or not re.fullmatch(patterns[key], event[key]) for key in keys):
         raise RuntimeError("Malformed approval.")
     fields = [event[key] for key in keys]
-    if check:
-        fields.insert(0, "check")
-    if late:
-        fields.insert(0, "late")
+    if prefix:
+        fields.insert(0, prefix)
     canonical = "|".join(fields).encode()
     expected = hmac.new(os.environ["APPROVAL_SIGNING_KEY"].encode(), canonical, "sha256").hexdigest()
     proof = event.get("proof")
@@ -307,9 +303,17 @@ def approval(*, check=False):
         raise RuntimeError("Approval signature validation failed.")
     if event["actor"] != os.environ["DISCORD_APPROVER_ID"]:
         raise RuntimeError("Unexpected Discord approver.")
-    now, publish_at = dates()
     clicked_ms = (int(event["interaction"]) >> 22) + DISCORD_EPOCH_MS
     clicked_at = datetime.fromtimestamp(clicked_ms / 1000, KST)
+    return event, clicked_at
+
+
+def approval(*, check=False):
+    kind = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()).get("action")
+    late = not check and kind == "puzzlejam-approved-late"
+    event_type = "puzzlejam-approval-check" if check else "puzzlejam-approved-late" if late else "puzzlejam-approved"
+    event, clicked_at = signed_approval(event_type, "check" if check else "late" if late else None)
+    now, publish_at = dates()
     deadline = late_deadline(now) if late else publish_at - timedelta(minutes=3)
     if event["day"] != now.date().isoformat() or clicked_at.date() != now.date():
         raise RuntimeError("Approval is for a different Korean calendar day.")
@@ -324,14 +328,15 @@ def confirm_approval_check():
     discord("디스코드 → Cloudflare → GitHub 연결 확인 완료. 이 테스트는 YouTube에 영상을 올리지 않았습니다.")
 
 
-def youtube():
+def youtube(raw=None, *, channel=TARGET_CHANNEL):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
     from googleapiclient.http import build_http
 
-    raw = os.environ.get("YOUTUBE_OAUTH_JSON")
+    if raw is None:
+        raw = os.environ.get("YOUTUBE_OAUTH_JSON")
     if not raw:
         raise RuntimeError("Add the 퍼즐잠깐 channel OAuth credentials as YOUTUBE_OAUTH_JSON in GitHub Actions secrets.")
     info = json.loads(raw)
@@ -342,8 +347,8 @@ def youtube():
     transport.timeout = 25
     service = build("youtube", "v3", http=AuthorizedHttp(credentials, http=transport), cache_discovery=False)
     channels = service.channels().list(part="id", mine=True).execute().get("items", [])
-    if not any(item["id"] == TARGET_CHANNEL for item in channels):
-        raise RuntimeError("YouTube OAuth must belong to the 퍼즐잠깐 channel.")
+    if not any(item["id"] == channel for item in channels):
+        raise RuntimeError(f"YouTube OAuth must belong to channel {channel}.")
     return service
 
 
@@ -389,11 +394,14 @@ def write_log(day, data, sha=None, *, directory="publication-log"):
     if sha:
         payload["sha"] = sha
     endpoint = f"contents/{directory}/{day}.json"
-    response = github("PUT", endpoint, json=payload)
-    if response.status_code == 409:
+    for attempt in range(4):
+        response = github("PUT", endpoint, json=payload)
+        if response.status_code != 409 or attempt == 3:
+            break
         _, current_sha = read_log(day, directory=directory)
-        if current_sha == sha:
-            response = github("PUT", endpoint, json=payload)
+        if current_sha != sha:
+            break
+        sleep(0.25 * 2 ** attempt + secrets.randbelow(250) / 1000)
     response.raise_for_status()
     return response.json()["content"]["sha"]
 

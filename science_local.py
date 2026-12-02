@@ -1,0 +1,173 @@
+"""Stage private science videos from a laptop and optionally deliver a Discord draft."""
+
+import argparse
+from datetime import date
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+from daily_video import PREVIEW_LIMIT, SCIENCE_CHANNEL, VIDEO_ID, load, upload_video, video_status
+from pipeline import ROOT, file_hash, github, json_bytes, youtube
+
+
+def save(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(json_bytes(data))
+    temporary.replace(path)
+
+
+def stage(folder):
+    meta = load(folder / "meta.json")
+    day = date.fromisoformat(meta["publish_date"]).isoformat()
+    if day != meta["publish_date"] or not meta["comment"].strip().endswith("댓글 남겨 주세요"):
+        raise RuntimeError("공개일과 첫 댓글 문구를 확인하세요.")
+    for key in ("main_title", "shorts_title", "main_description", "shorts_description"):
+        if not isinstance(meta[key], str) or not meta[key].strip():
+            raise RuntimeError(f"meta.json: {key} 값을 입력하세요.")
+    state_file = folder / "staged.json"
+    state = load(state_file) if state_file.exists() else {"publish_date": day}
+    metadata_hash = file_hash(folder / "meta.json")
+    if state["publish_date"] != day or state.get("meta_sha256", metadata_hash) != metadata_hash:
+        raise RuntimeError("이미 스테이징한 날짜나 메타데이터가 바뀌었습니다. 새 에피소드 폴더를 사용하세요.")
+    state["meta_sha256"] = metadata_hash
+    for key in ("main", "shorts"):
+        digest = file_hash(folder / f"{key}.mp4")
+        if state.get(f"{key}_sha256", digest) != digest:
+            raise RuntimeError(f"{key}.mp4가 스테이징 이후 변경됐습니다.")
+        state[f"{key}_sha256"] = digest
+    channel = os.getenv("SCIENCE_CHANNEL_ID") or SCIENCE_CHANNEL
+    if state.get("channel", channel) != channel:
+        raise RuntimeError("이미 스테이징한 채널이 설정과 다릅니다.")
+    state["channel"] = channel
+    service = youtube(Path(os.environ["SCIENCE_YOUTUBE_OAUTH_FILE"]).read_text(encoding="utf-8-sig"), channel=channel)
+    for role in ("main", "shorts"):
+        id_key = f"{role}_id"
+        if state.get(id_key):
+            if not VIDEO_ID.fullmatch(state[id_key]):
+                raise RuntimeError(f"staged.json: invalid {id_key}")
+            continue
+        if state.get("uploading") == role:
+            raise RuntimeError(f"{role} 업로드 결과가 불명확합니다. Studio에서 확인한 뒤 staged.json을 정리하세요.")
+        description = meta[f"{role}_description"]
+        if role == "shorts":
+            description += f'\n\n본편 https://youtu.be/{state["main_id"]}'
+        state["uploading"] = role
+        save(state_file, state)
+        state[id_key] = upload_video(
+            service, folder / f"{role}.mp4", meta[f"{role}_title"], description,
+            meta.get("tags", []), video_status(synthetic=meta.get("containsSyntheticMedia") is True),
+        )
+        state.pop("uploading")
+        save(state_file, state)
+    thumbnail = folder / "thumb.jpg"
+    if thumbnail.is_file() and not state.get("thumbnail_set"):
+        from googleapiclient.http import MediaIoBaseUpload
+
+        try:
+            with thumbnail.open("rb") as stream:
+                service.thumbnails().set(
+                    videoId=state["main_id"], media_body=MediaIoBaseUpload(stream, mimetype="image/jpeg"),
+                ).execute()
+        except Exception as error:
+            print(f"경고: 본편 썸네일 등록 실패 ({type(error).__name__}).", file=sys.stderr)
+        else:
+            state["thumbnail_set"] = True
+            save(state_file, state)
+    print(f'비공개 스테이징 완료 · 본편 {state["main_id"]} · 쇼츠 {state["shorts_id"]}')
+    return state
+
+
+def git(*args, capture=False, stdin=None):
+    result = subprocess.run(["git", "-C", str(ROOT), *args], input=stdin, text=True,
+                            stdout=subprocess.PIPE if capture else None, check=True)
+    return result.stdout.strip() if capture else None
+
+
+def remote_repository():
+    remote = git("remote", "get-url", "origin", capture=True)
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+)", remote)
+    if not match:
+        raise RuntimeError("origin이 GitHub 저장소를 가리켜야 합니다.")
+    return match[1].removesuffix(".git")
+
+
+def encode_preview(source, target):
+    ffmpeg = os.getenv("FFMPEG")
+    if not ffmpeg:
+        from imageio_ffmpeg import get_ffmpeg_exe
+
+        ffmpeg = get_ffmpeg_exe()
+    for quality in ("24", "29", "34", "39", "44"):
+        subprocess.run([
+            ffmpeg, "-v", "error", "-y", "-i", str(source), "-vf",
+            "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v", "libx264", "-preset", "fast", "-crf", quality, "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(target),
+        ], check=True)
+        if 0 < target.stat().st_size <= PREVIEW_LIMIT:
+            return
+    target.unlink()
+    raise RuntimeError("Discord 미리보기를 8 MiB 이하로 줄일 수 없습니다.")
+
+
+def deliver(folder, state):
+    if git("branch", "--show-current", capture=True) != "main":
+        raise RuntimeError("--push는 main을 체크아웃한 운영용 클론에서 실행하세요.")
+    repository = remote_repository()
+    day = state["publish_date"]
+    draft = ROOT / "science-drafts" / day
+    if draft == folder:
+        raise RuntimeError("원본 영상 폴더를 저장소의 science-drafts 밖에 두세요.")
+    draft.mkdir(parents=True, exist_ok=True)
+    preview = draft / "shorts-preview.mp4"
+    committed_state = draft / "staged.json"
+    existing = load(committed_state) if committed_state.is_file() else None
+    if existing:
+        if any(existing[key] != state[key] for key in ("main_id", "shorts_id", "meta_sha256")):
+            raise RuntimeError("해당 날짜에 이미 다른 과학잠깐 영상이 등록됐습니다.")
+    if not existing or not preview.is_file() or file_hash(preview) != existing["preview_sha256"]:
+        encode_preview(folder / "shorts.mp4", preview)
+    state["preview_sha256"] = file_hash(preview)
+    shutil.copyfile(folder / "meta.json", draft / "meta.json")
+    save(committed_state, state)
+    paths = [str(path.relative_to(ROOT)) for path in (preview, draft / "meta.json", committed_state)]
+    git("add", "-f", "--", paths[0])
+    git("add", "--", *paths[1:])
+    if git("diff", "--cached", "--name-only", "--", *paths, capture=True):
+        git("commit", "--only", "-m", f"Stage science preview for {day}", "--", *paths)
+    git("push", "origin", "main")
+    credentials = dict(line.split("=", 1) for line in git(
+        "credential", "fill", capture=True, stdin=f"protocol=https\nhost=github.com\npath={repository}.git\n\n",
+    ).splitlines() if "=" in line)
+    os.environ["GH_TOKEN"] = credentials["password"]
+    os.environ["GITHUB_REPOSITORY"] = repository
+    try:
+        response = github("POST", "dispatches", json={"event_type": "science-preview", "client_payload": {
+            "publish_date": day, "main_id": state["main_id"], "shorts_id": state["shorts_id"],
+            "shorts_sha256": state["shorts_sha256"],
+        }})
+        if response.status_code != 204:
+            raise RuntimeError(f"GitHub science-preview dispatch failed (HTTP {response.status_code}).")
+    finally:
+        del os.environ["GH_TOKEN"]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["stage"])
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--push", action="store_true")
+    args = parser.parse_args()
+    try:
+        folder = args.folder.resolve()
+        if args.push and git("branch", "--show-current", capture=True) != "main":
+            raise RuntimeError("--push는 main을 체크아웃한 운영용 클론에서 실행하세요.")
+        state = stage(folder)
+        if args.push:
+            deliver(folder, state)
+    except Exception as error:
+        print(str(error) if isinstance(error, RuntimeError) else type(error).__name__, file=sys.stderr)
+        sys.exit(1)
