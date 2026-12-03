@@ -122,7 +122,7 @@ def episode(day):
     }
 
 
-def bounded_call(function, *, attempts=2, limit=60, **kwargs):
+def bounded_call(function, *, attempts=2, limit=120, **kwargs):
     """Run an API call with a hard time limit so one stuck request cannot stall the daily job."""
     from threading import Thread
     from time import sleep

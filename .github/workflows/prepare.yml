@@ -37,7 +37,7 @@ jobs:
   preview:
     if: ${{ !inputs.restore_preview_run && (github.event_name == 'workflow_dispatch' || vars.PUZZLEJAM_SCHEDULE_ENABLED == '1') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write
