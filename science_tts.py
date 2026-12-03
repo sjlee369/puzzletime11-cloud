@@ -20,10 +20,17 @@ TRIES = 4
 WORKERS = 6
 
 
+_CLIENT = None
+
+
 def client():
-    from google import genai
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
-                        http_options={"api_version": "v1beta", "timeout": CALL_LIMIT * 1000})
+    """하나를 만들어 계속 쓴다. 호출마다 새로 만들면 요청 도중 객체가 버려져 'client has been closed'가 난다."""
+    global _CLIENT
+    if _CLIENT is None:
+        from google import genai
+        _CLIENT = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                               http_options={"api_version": "v1beta", "timeout": CALL_LIMIT * 1000})
+    return _CLIENT
 
 
 def call(text, voice):
@@ -68,6 +75,7 @@ def main():
     voice = sys.argv[2] if len(sys.argv) > 2 else "Lumi"
     out = Path("tts-out")
     out.mkdir(exist_ok=True)
+    client()
     # 호출 스레드는 멈춰도 버릴 수 있게 넉넉한 풀, 문장 처리는 WORKERS개씩
     calls = ThreadPoolExecutor(max_workers=WORKERS * TRIES)
     with ThreadPoolExecutor(max_workers=WORKERS) as runner:
