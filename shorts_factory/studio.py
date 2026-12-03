@@ -74,16 +74,32 @@ def spoken(seg):
 VOICES = tuple(v for v in (os.environ.get("SHORTS_FACTORY_VOICE", "Brio"), "Kore") if v)
 
 
+VOICE_CALL_LIMIT = int(os.environ.get("SHORTS_FACTORY_VOICE_LIMIT", "240"))
+
+
 def gemini_voice(ep, path):
-    """기본 Brio(AI Studio 'Quiet and intimate'), 실패하면 Kore로 한 번 더."""
+    """기본 Brio(AI Studio 'Quiet and intimate'), 실패하면 Brio 한 번 더, 그다음 Kore.
+    호출마다 시간 제한을 둔다(12-03 21:00 편이 응답 없는 호출에 묶여 잡 시간 초과로 취소됨)."""
+    from threading import Thread
+
     last = None
-    for name in dict.fromkeys(VOICES):
-        try:
-            gemini_voice_once(ep, path, name)
+    for name in [VOICES[0], *VOICES]:
+        box = {}
+
+        def run(name=name, box=box):
+            try:
+                gemini_voice_once(ep, path, name)
+                box["ok"] = True
+            except Exception as error:
+                box["error"] = error
+
+        worker = Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(VOICE_CALL_LIMIT)
+        if box.get("ok"):
             return name
-        except Exception as error:
-            print(f"::warning::Gemini voice {name} failed ({type(error).__name__}: {str(error)[:160]}).")
-            last = error
+        last = box.get("error") or TimeoutError(f"no reply in {VOICE_CALL_LIMIT}s")
+        print(f"::warning::Gemini voice {name} failed ({type(last).__name__}: {str(last)[:160]}).", flush=True)
     raise last
 
 
