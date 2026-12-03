@@ -15,9 +15,9 @@ from pathlib import Path
 MODEL = "gemini-3.8-flash-tts"
 STYLE = ("Korean science explainer for curious kids and adults. Warm, calm, friendly, clear "
          "articulation, natural pace. Read only these words.")
-CALL_LIMIT = 60
-TRIES = 4
-WORKERS = 6
+CALL_LIMIT = 300
+TRIES = 3
+WORKERS = 8
 
 
 _CLIENT = None

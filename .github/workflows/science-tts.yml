@@ -18,7 +18,7 @@ permissions:
 jobs:
   tts:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +34,7 @@ jobs:
           VOICE: ${{ inputs.voice }}
         run: python -u science_tts.py "$JOBS" "$VOICE"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: science-tts
           path: tts-out/
