@@ -158,6 +158,12 @@ def notify(kind):
         {"type": 2, "style": 5, "label": "시안 파일 · 메타데이터", "url": run},
     ], preview, notify_user=os.getenv("DISCORD_APPROVER_ID"))
     if kind == "science":
+        draft = ROOT / "science-drafts" / review["day"]
+        for name, label in (("thumb.jpg", "본편 썸네일"), ("thumb_shorts.jpg", "쇼츠 세로 표지")):
+            if (draft / name).is_file():
+                discord(f"과학잠깐 {label}", attachment=draft / name)
+            else:
+                discord(f"※ 과학잠깐 {label}이 없습니다.")
         write_log(review["day"], {"state": "delivered", "video_sha256": review["video_sha256"],
                                   "shorts_id": review["shorts_id"]}, delivered_sha, directory=SCIENCE_PREVIEW_LOG)
 

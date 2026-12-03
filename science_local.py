@@ -76,6 +76,22 @@ def stage(folder):
         else:
             state["thumbnail_set"] = True
             save(state_file, state)
+    cover = folder / "thumb_shorts.jpg"
+    if cover.is_file() and not state.get("shorts_thumbnail_set"):
+        from googleapiclient.http import MediaIoBaseUpload
+
+        try:
+            with cover.open("rb") as stream:
+                service.thumbnails().set(
+                    videoId=state["shorts_id"], media_body=MediaIoBaseUpload(stream, mimetype="image/jpeg"),
+                ).execute()
+        except Exception as error:
+            print(f"경고: 쇼츠 표지 등록 실패 ({type(error).__name__}).", file=sys.stderr)
+        else:
+            state["shorts_thumbnail_set"] = True
+            save(state_file, state)
+    if not thumbnail.is_file() or not cover.is_file():
+        print("경고: thumb.jpg(본편 가로) 또는 thumb_shorts.jpg(쇼츠 세로) 표지가 없습니다. 둘 다 만들어 두세요.", file=sys.stderr)
     print(f'비공개 스테이징 완료 · 본편 {state["main_id"]} · 쇼츠 {state["shorts_id"]}')
     return state
 
@@ -132,8 +148,13 @@ def deliver(folder, state):
         encode_preview(folder / "shorts.mp4", preview)
     state["preview_sha256"] = file_hash(preview)
     shutil.copyfile(folder / "meta.json", draft / "meta.json")
+    covers = []
+    for name in ("thumb.jpg", "thumb_shorts.jpg"):
+        if (folder / name).is_file():
+            shutil.copyfile(folder / name, draft / name)
+            covers.append(draft / name)
     save(committed_state, state)
-    paths = [str(path.relative_to(ROOT)) for path in (preview, draft / "meta.json", committed_state)]
+    paths = [str(path.relative_to(ROOT)) for path in (preview, draft / "meta.json", committed_state, *covers)]
     git("add", "-f", "--", paths[0])
     git("add", "--", *paths[1:])
     if git("diff", "--cached", "--name-only", "--", *paths, capture=True):

@@ -58,7 +58,9 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
         if stream:
             kwargs = {
                 "data": {"payload_json": json_bytes(payload).decode()},
-                "files": {"files[0]": (attachment.name, stream, "video/mp4")},
+                "files": {"files[0]": (attachment.name, stream,
+                                       {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+                                       .get(attachment.suffix.lower(), "video/mp4"))},
             }
         for attempt in range(3):
             if stream:
