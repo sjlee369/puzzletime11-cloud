@@ -1,0 +1,75 @@
+name: Science narration (Gemini TTS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: Path to the tts-jobs.json file (list of {name, text})
+        type: string
+        default: science-drafts/2026-12-03/tts-jobs.json
+      voice:
+        description: Gemini TTS voice
+        type: string
+        default: Lumi
+
+permissions:
+  contents: read
+
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Synthesize every sentence with one Gemini voice
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JOBS: ${{ inputs.jobs }}
+          VOICE: ${{ inputs.voice }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, time, wave
+          from pathlib import Path
+          from google import genai
+          jobs = json.loads(Path(os.environ["JOBS"]).read_text(encoding="utf-8"))
+          out = Path("tts-out"); out.mkdir()
+          client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                                http_options={"api_version": "v1beta", "timeout": 90000})
+          style = ("Korean science explainer for curious kids and adults. Warm, calm, friendly, clear "
+                   "articulation, natural pace. Read only these words.")
+          for job in jobs:
+              for attempt in range(4):
+                  try:
+                      r = client.interactions.create(
+                          model="gemini-3.8-flash-tts",
+                          input=[{"type": "user_input", "content": [{"type": "text", "text": job["text"],
+                                  "annotations": [{"type": "speech_metadata", "style": style}]}]}],
+                          response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000},
+                          generation_config={"speech_config": [{"voice": os.environ["VOICE"]}]})
+                      pcm = base64.b64decode(r.output_audio.data, validate=True)
+                      path = out / job["name"]
+                      if pcm.startswith(b"RIFF"):
+                          path.write_bytes(pcm)
+                      else:
+                          with wave.open(str(path), "wb") as w:
+                              w.setparams((1, 2, 24000, 0, "NONE", "not compressed")); w.writeframes(pcm)
+                      with wave.open(str(path)) as w:
+                          print(job["name"], round(w.getnframes() / w.getframerate(), 2), "s", flush=True)
+                      break
+                  except Exception as e:
+                      print(f"::warning::{job['name']} attempt {attempt + 1}: {type(e).__name__} {str(e)[:120]}", flush=True)
+                      if attempt == 3:
+                          raise
+                      time.sleep(10 * (attempt + 1))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: science-tts
+          path: tts-out/
+          retention-days: 7
