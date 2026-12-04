@@ -5,7 +5,7 @@ const scheduledEvents = new Map([
   ["53 6 * * *", ["puzzlejam-preview"]],
   ["10 7 * * *", ["puzzlejam-preview"]],
   ["0,10 10 * * *", ["puzzlejam-instagram-release", "science-comment"]],
-  ["5 23,8,10,12 * * *", ["shorts-factory-comment"]],
+  ["5 23,8,9,10,12 * * *", ["shorts-factory-comment", "science-comment"]],
 ]);
 
 function fromHex(hex) {
@@ -38,8 +38,8 @@ function approvalOpen(day, action) {
   if (new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) !== day) return false;
   if (action === "check" || action === "science-approve") return true;
   if (action === "science-yt-approve") {
-    return now < Date.parse(`${day}T18:57:00+09:00`) ||
-      (now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`));
+    return now < Date.parse(`${day}T17:57:00+09:00`) ||
+      (now >= Date.parse(`${day}T18:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`));
   }
   if (action === "approve-late") {
     return now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);

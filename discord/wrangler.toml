@@ -5,4 +5,4 @@ workers_dev = true
 
 [triggers]
 # KST: puzzle previews at 15:53/16:10, release at 19:00/19:10, factory comments five minutes after each slot.
-crons = ["53 6 * * *", "10 7 * * *", "0,10 10 * * *", "5 23,8,10,12 * * *"]
+crons = ["53 6 * * *", "10 7 * * *", "0,10 10 * * *", "5 23,8,9,10,12 * * *"]

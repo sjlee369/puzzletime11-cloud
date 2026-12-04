@@ -21,6 +21,7 @@ from pipeline import (
 SF_CHANNEL = "UC9a0USI3s-RZU0vAHVZ1F0Q"
 SCIENCE_CHANNEL = "UCDoO01RJE5DUYbURT3YuTQQ"
 SLOTS = ("0800", "1700", "1900", "2100")
+SCIENCE_SLOT = "1800"  # 과학잠깐 공개 18:00 KST (사용자 지시 2026-12-05)
 SCIENCE_PREVIEW_LOG = "science-preview-log"
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PREVIEW_LIMIT = 8 * 1024 * 1024
@@ -83,8 +84,8 @@ def find_previews(kind):
 
 def package(kind):
     day = requested_day(kind)
-    slot = os.getenv("EPISODE_SLOT") if kind == "sf" else "1900"
-    if slot not in SLOTS:
+    slot = os.getenv("EPISODE_SLOT") if kind == "sf" else SCIENCE_SLOT
+    if slot not in (SLOTS if kind == "sf" else (SCIENCE_SLOT,)):
         raise RuntimeError("Unknown publication slot.")
     work = BUILD / "daily-video"
     work.mkdir(parents=True, exist_ok=True)
@@ -145,7 +146,7 @@ def notify(kind):
         ):
             print("과학잠깐 시안을 이미 전송했습니다.")
             return
-        content = (f'**과학잠깐 시안** · 18:57까지 승인 · 19:00 공개 예정\n'
+        content = (f'**과학잠깐 시안** · 17:57까지 승인하면 18:00 예약 공개 · 그 뒤 승인은 즉시 공개\n'
                    f'본편 {review["main_title"]} · https://studio.youtube.com/video/{review["main_id"]}/edit\n'
                    f'쇼츠 {review["shorts_title"]} · https://studio.youtube.com/video/{review["shorts_id"]}/edit')
         preview = work / "video.mp4"
@@ -192,7 +193,7 @@ def approved_review(kind):
     slot = review["slot"]
     if (review["kind"], review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]) != (
         kind, event["day"], event["run"], event["fingerprint"]
-    ) or file_hash(video) != review["video_sha256"] or slot not in (SLOTS if kind == "sf" else ("1900",)):
+    ) or file_hash(video) != review["video_sha256"] or slot not in (SLOTS if kind == "sf" else (SCIENCE_SLOT,)):
         raise RuntimeError("The artifact does not match the approved preview.")
     planned = publish_time(review["day"], slot)
     if planned.isoformat() != review["publish_at"]:
@@ -373,7 +374,7 @@ def release_science_reel(kind):
 
     day = datetime.now(KST).date().isoformat()
     record, _ = read_log(day, directory=KINDS[kind][2])
-    if not record or record["state"] not in {"scheduled", "commented"} or datetime.now(KST) < publish_time(day, "1900"):
+    if not record or record["state"] not in {"scheduled", "commented"} or datetime.now(KST) < publish_time(day, SCIENCE_SLOT):
         return
     name = "science-yt-review-" + record["fingerprint"]
     response = github("GET", f'actions/runs/{record["run"]}/artifacts', params={"name": name})
