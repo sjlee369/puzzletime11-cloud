@@ -87,9 +87,9 @@ YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query
 
 ## 쇼츠공장 예약 공개
 
-- `shorts_factory/episodes/YYYY-MM-DD/` 아래에 `0800`, `1700`, `1900`, `2100` 폴더를 만들고 슬롯마다 `episode.json`, `images/`, 선택 `voice-fallback.wav`를 넣습니다. 날짜는 공개일입니다. 파일 규칙과 YouTube 메타데이터는 [쇼츠공장 제작 지침](shorts_factory/GUIDE.md)을 참고하세요.
+- `shorts_factory/episodes/YYYY-MM-DD/` 아래에 `1300`, `1500`, `1700`, `1900` 폴더(2026-12-06부터, 이전 편은 `0800`·`2100`도 사용)를 만들고 슬롯마다 `episode.json`, `images/`, 선택 `voice-fallback.wav`를 넣습니다. 날짜는 공개일입니다. 파일 규칙과 YouTube 메타데이터는 [쇼츠공장 제작 지침](shorts_factory/GUIDE.md)을 참고하세요.
 - 기본 브랜치에 에피소드가 있으면 22:17 KST에 다음 날 슬롯별 시안을 만들고 Discord에 보냅니다. **Shorts Factory daily YouTube reviews**에서 공개일을 입력해 실행하거나 `shorts-factory-batch` dispatch로도 시작할 수 있습니다.
-- 승인 마감은 07:50, 16:50, 18:50, 20:50 KST입니다. 마감 전에 누른 승인 작업이 공개 시각 이후 시작되면 바로 공개합니다. Worker는 공개 후 5분에 첫 댓글 확인을 요청합니다. 다시 확인하려면 **Shorts Factory first comments**를 실행합니다.
+- 승인 마감은 12:50, 14:50, 16:50, 18:50 KST(2026-12-06부터)입니다. 마감 전에 누른 승인 작업이 공개 시각 이후 시작되면 바로 공개합니다. Worker는 공개 후 5분에 첫 댓글 확인을 요청합니다. 다시 확인하려면 **Shorts Factory first comments**를 실행합니다.
 - `SHORTS_FACTORY_YOUTUBE_OAUTH_JSON`에는 쇼츠공장 계정의 `youtube_login.py` 출력 JSON을 등록합니다. 기본 확인 채널은 `UC9a0USI3s-RZU0vAHVZ1F0Q`입니다.
 
 ## 과학잠깐 로컬 스테이징과 공개

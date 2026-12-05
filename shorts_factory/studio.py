@@ -20,7 +20,7 @@ OUT = ROOT / "build" / "shorts-factory"
 KST = timezone(timedelta(hours=9), "KST")
 SEND_AT = time(16, 0)
 LOG = "shorts-factory-log"
-SLOTS = ("0800", "1700", "1900", "2100")
+SLOTS = ("0800", "1300", "1500", "1700", "1900", "2100")  # 2026-12-06부터 13/15/17/19시 사용(0800·2100은 이전 편 호환)
 W, H, FPS = 1080, 1920, 30
 PANEL, PH, LEFT = 478, 758, 48
 WHITE, YELLOW, GREY = "#FFFFFF", "#FFD046", "#ACB2AC"
