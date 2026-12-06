@@ -19,6 +19,30 @@ def save(path, data):
     temporary.replace(path)
 
 
+def wait_processed(service, ids, minutes=10):
+    import time
+
+    for _ in range(minutes * 4):
+        items = service.videos().list(part="processingDetails,status", id=",".join(ids)).execute()["items"]
+        if all(item["status"].get("uploadStatus") == "processed" for item in items):
+            return
+        time.sleep(15)
+    print("경고: 영상 처리가 끝나지 않은 채로 썸네일을 등록합니다.", file=sys.stderr)
+
+
+def shorts_cover_ok(service, video_id, tries=1):
+    """쇼츠 세로 표지가 실제로 반영됐는지(thumbnails.shortsAspectRatio) 확인한다."""
+    import time
+
+    for attempt in range(tries):
+        item = service.videos().list(part="snippet", id=video_id).execute()["items"][0]
+        if "shortsAspectRatio" in item["snippet"]["thumbnails"]:
+            return True
+        if attempt + 1 < tries:
+            time.sleep(10)
+    return False
+
+
 def stage(folder):
     meta = load(folder / "meta.json")
     day = date.fromisoformat(meta["publish_date"]).isoformat()
@@ -62,6 +86,8 @@ def stage(folder):
         )
         state.pop("uploading")
         save(state_file, state)
+    # 처리 중에 넣은 썸네일은 쇼츠 세로 표지(shortsAspectRatio)로 반영되지 않는 일이 있다(2026-12-06).
+    wait_processed(service, [state["main_id"], state["shorts_id"]])
     thumbnail = folder / "thumb.jpg"
     if thumbnail.is_file() and not state.get("thumbnail_set"):
         from googleapiclient.http import MediaIoBaseUpload
@@ -90,6 +116,18 @@ def stage(folder):
         else:
             state["shorts_thumbnail_set"] = True
             save(state_file, state)
+    if cover.is_file() and state.get("shorts_thumbnail_set") and not shorts_cover_ok(service, state["shorts_id"]):
+        from googleapiclient.http import MediaIoBaseUpload
+
+        with cover.open("rb") as stream:
+            service.thumbnails().set(
+                videoId=state["shorts_id"], media_body=MediaIoBaseUpload(stream, mimetype="image/jpeg"),
+            ).execute()
+        if not shorts_cover_ok(service, state["shorts_id"], tries=12):
+            state["shorts_thumbnail_set"] = False
+            save(state_file, state)
+            print("경고: 쇼츠 세로 표지가 YouTube에 반영되지 않았습니다. Studio 세부정보 → 썸네일 ⋮ → 변경으로 "
+                  "thumb_shorts.jpg를 직접 올리고 저장하세요.", file=sys.stderr)
     if not thumbnail.is_file() or not cover.is_file():
         print("경고: thumb.jpg(본편 가로) 또는 thumb_shorts.jpg(쇼츠 세로) 표지가 없습니다. 둘 다 만들어 두세요.", file=sys.stderr)
     print(f'비공개 스테이징 완료 · 본편 {state["main_id"]} · 쇼츠 {state["shorts_id"]}')
