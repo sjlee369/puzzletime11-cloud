@@ -42,7 +42,7 @@ jobs:
           VOICE: ${{ inputs.voice }}
           TTS_WORKERS: ${{ inputs.workers }}
           TTS_PAUSE: ${{ inputs.pause }}
-          TTS_TRIES: '3'
+          TTS_TRIES: '2'
         run: python -u science_tts.py "$JOBS" "$VOICE"
       - uses: actions/upload-artifact@v4
         if: always()
