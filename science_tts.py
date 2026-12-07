@@ -16,8 +16,9 @@ MODEL = "gemini-3.8-flash-tts"
 STYLE = ("Korean science explainer for curious kids and adults. Warm, calm, friendly, clear "
          "articulation, natural pace. Read only these words.")
 CALL_LIMIT = 90  # 2026-12-06: 응답 없는 호출이 Actions 분 한도를 다 써서 줄임
-TRIES = 2
-WORKERS = 8
+TRIES = int(os.environ.get("TTS_TRIES", "2"))
+WORKERS = int(os.environ.get("TTS_WORKERS", "8"))
+PAUSE = float(os.environ.get("TTS_PAUSE", "0"))  # 2026-12-07: 9개 성공 뒤 전부 시간 초과(속도 제한) → 순차+간격 옵션
 
 
 _CLIENT = None
@@ -63,10 +64,11 @@ def synth(job, voice, out, pool):
             if seconds < 0.3:
                 raise RuntimeError("audio too short")
             print(f"{job['name']} {seconds:.2f}s", flush=True)
+            time.sleep(PAUSE)
             return
         except (FutureTimeout, Exception) as error:
             print(f"::warning::{job['name']} try {attempt + 1}: {type(error).__name__} {str(error)[:100]}", flush=True)
-            time.sleep(3 * (attempt + 1))
+            time.sleep(3 * (attempt + 1) + PAUSE * 3)
     raise RuntimeError(f"{job['name']} failed after {TRIES} tries")
 
 

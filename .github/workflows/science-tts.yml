@@ -11,6 +11,14 @@ on:
         description: Gemini TTS voice
         type: string
         default: Lumi
+      workers:
+        description: Parallel sentences (1 = one at a time)
+        type: string
+        default: '8'
+      pause:
+        description: Seconds to wait after each call
+        type: string
+        default: '0'
 
 permissions:
   contents: read
@@ -18,7 +26,7 @@ permissions:
 jobs:
   tts:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +40,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           JOBS: ${{ inputs.jobs }}
           VOICE: ${{ inputs.voice }}
+          TTS_WORKERS: ${{ inputs.workers }}
+          TTS_PAUSE: ${{ inputs.pause }}
+          TTS_TRIES: '3'
         run: python -u science_tts.py "$JOBS" "$VOICE"
       - uses: actions/upload-artifact@v4
         if: always()
