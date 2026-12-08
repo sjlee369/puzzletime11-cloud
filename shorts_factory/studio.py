@@ -273,6 +273,14 @@ def hook_card(im, d, text, tag):
                stroke_width=7, stroke_fill="black", anchor="la")
 
 
+def hook_tag(ep):
+    """첫 장면 노란 태그. 2026-12-10 편부터 "커뮤니티 화제"는 쓰지 않는다(사용자 지시 2026-12-08)."""
+    tag = ep.get("tag") or "오늘의 이슈"
+    if "커뮤니티" in tag and ep.get("date", "") >= "2026-12-10":
+        tag = "오늘의 이슈"
+    return tag
+
+
 def draw(screen, cues, cuts, t):
     i = max(k for k, s in enumerate(cuts) if s[0] <= t + 1e-6)
     a, b, image = cuts[i]
@@ -284,7 +292,7 @@ def draw(screen, cues, cuts, t):
     d = ImageDraw.Draw(im)
     c = max(k for k, q in enumerate(cues) if q[0] <= t + 1e-6)
     if c == 0:
-        hook_card(im, d, screen.ep["hook"], screen.ep.get("tag", "오늘의 이슈"))
+        hook_card(im, d, screen.ep["hook"], hook_tag(screen.ep))
     else:
         d.text((540, 1352), cues[c][2], font=fitted(d, cues[c][2], 88, 980), fill=WHITE, anchor="mm")
     return im
