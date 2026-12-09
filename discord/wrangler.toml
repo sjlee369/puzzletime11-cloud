@@ -2,6 +2,7 @@ name = "puzzlejam-discord-approval"
 main = "worker.mjs"
 compatibility_date = "2025-10-01"
 workers_dev = true
+# Discord/GitHub 설정값 7개는 모두 wrangler secret(배포해도 유지). [vars]나 대시보드 일반 변수로 넣으면 wrangler deploy 때 지워짐(2026-12-09 장애).
 
 [triggers]
 # KST: puzzle previews at 15:53/16:10, release at 19:00/19:10, factory comments five minutes after each slot (13,15,17,18 science,19,20,21).
