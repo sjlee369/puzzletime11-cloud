@@ -3,8 +3,7 @@ const discordApi = "https://discord.com/api/v10";
 const approvalPattern = /^(approve|approve-late|check|science-approve|sf-approve|science-yt-approve):(\d{4}-\d{2}-\d{2}):(\d{1,20}):([a-f0-9]{24})$/;
 const scheduledEvents = new Map([
   ["53 6 * * *", ["puzzlejam-preview"]],
-  ["10 7 * * *", ["puzzlejam-preview"]],
-  ["30 7 * * *", ["puzzlejam-preview"]],
+  ["10,30 7 * * *", ["puzzlejam-preview"]],
   ["0 8 * * *", ["puzzlejam-preview"]],
   ["0,10 10 * * *", ["puzzlejam-instagram-release", "science-comment"]],
   ["5 4,6,8,9,10,11,12 * * *", ["shorts-factory-comment", "science-comment"]],
