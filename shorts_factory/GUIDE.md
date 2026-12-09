@@ -8,7 +8,7 @@
 4. 화면: 왼쪽 위 프로필과 쇼츠공장, 제목 두 줄(흰/노랑), 사진, 자막(Black Han Sans). 화면에 AI 표기와 출처는 넣지 않고 출처는 YouTube 설명란에 적는다. YouTube 변경·합성 콘텐츠는 예(`status.containsSyntheticMedia: true`), 아동용은 아니요(`selfDeclaredMadeForKids: false`)로 설정한다.
 5. 인물: 20대 중반 이상 성인, 장면에 맞는 옷. 교복이나 미성년 인상은 쓰지 않는다. 첫 장면은 주인공.
 6. 다른 사람의 캐릭터나 짤은 쓰지 않는다.
-7. 공개일 기준 `episodes/YYYY-MM-DD/{1300,1500,1700,1900}/`에 각각 `episode.json`, `images/01.jpg…`, 필요하면 `voice-fallback.wav`를 넣는다. 기존 렌더 필드(`date`, `title`, `hook`, `segments` 등)는 유지한다.
+7. 공개일 기준 `episodes/YYYY-MM-DD/{1700,1900,2000,2100}/`(2026-12-10부터 17/19/20/21시 공개, 그 전은 1300·1500·1700·1900)에 각각 `episode.json`, `images/01.jpg…`, 필요하면 `voice-fallback.wav`를 넣는다. 기존 렌더 필드(`date`, `title`, `hook`, `segments` 등)는 유지한다.
 8. `caption`은 YouTube 제목, `description`은 출처가 포함된 설명, `sources`는 출처 목록, `pinned`는 주제에 대한 의견을 묻는 첫 댓글이다. 댓글 끝은 “댓글 남겨 주세요”로 맞춘다. `tags`는 선택 문자열 배열이다.
 9. 시안은 기본 22:17 KST에 다음 날 편으로 보낸다. 슬롯별 공개 10분 전까지 승인하면 13:00, 15:00, 17:00, 19:00(2026-12-06부터, 오후 2시간 간격)에 예약 공개한다. 공개를 확인한 뒤 첫 댓글을 올린다. 채널 전화 인증 제약으로 댓글 고정과 맞춤 썸네일 등록은 시도하지 않는다.
 10. 슬롯 폴더가 없는 날은 기존 `episodes/YYYY-MM-DD/episode.json` 단일 시안을 계속 렌더하고 검토용으로 보낼 수 있다.

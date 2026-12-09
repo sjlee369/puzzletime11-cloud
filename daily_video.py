@@ -20,7 +20,7 @@ from pipeline import (
 
 SF_CHANNEL = "UC9a0USI3s-RZU0vAHVZ1F0Q"
 SCIENCE_CHANNEL = "UCDoO01RJE5DUYbURT3YuTQQ"
-SLOTS = ("0800", "1300", "1500", "1700", "1900", "2100")  # 2026-12-06부터 13/15/17/19시 사용(0800·2100은 이전 편 호환)
+SLOTS = ("0800", "1300", "1500", "1700", "1900", "2000", "2100")  # 2026-12-10부터 17/19/20/21시 사용(그 전 편은 13/15/17/19, 0800·2100 호환)
 SCIENCE_SLOT = "1800"  # 과학잠깐 공개 18:00 KST (사용자 지시 2026-12-05)
 SCIENCE_PREVIEW_LOG = "science-preview-log"
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
