@@ -274,6 +274,21 @@ def preview_window():
         output.write("open=1\n")
 
 
+RETRY_TIMES = (time(16, 10), time(16, 30), time(17, 0))  # Cloudflare 재시도 시각(KST)
+
+
+def preview_failed():
+    """시안 제작이 실패하면 디스코드로 바로 알리고, 다음 자동 재시도 시각을 적는다."""
+    now, _ = dates()
+    run = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+    later = [t for t in RETRY_TIMES if t > now.time()]
+    note = (f"{later[0]:%H:%M}에 자동으로 다시 시도합니다." if later and os.getenv("LATE_PREVIEW") != "1"
+            else "자동 재시도가 더 없습니다. 다시 보내 달라고 말씀해 주세요.")
+    discord(f"⚠️ 퍼즐잠깐 시안 제작이 {now:%H:%M}에 실패했어요(나레이션 응답 없음 등). {note}",
+            [{"type": 2, "style": 5, "label": "실행 기록 (GitHub)", "url": run}],
+            notify_user=os.getenv("DISCORD_APPROVER_ID"))
+
+
 def send_approval_check():
     now, _ = dates()
     nonce = secrets.token_hex(12)
@@ -665,7 +680,7 @@ def follow_up(*, video_id=None, publication_day=None):
 
 
 if __name__ == "__main__":
-    operations = {"preview-window": preview_window, "prepare": prepare, "restore-preview": restore_preview,
+    operations = {"preview-window": preview_window, "preview-failed": preview_failed, "prepare": prepare, "restore-preview": restore_preview,
                   "notify": notify, "authorize": approval, "publish": publish,
                   "recover-youtube": recover_youtube,
                   "follow-up": follow_up, "verify-youtube": verify_youtube,
