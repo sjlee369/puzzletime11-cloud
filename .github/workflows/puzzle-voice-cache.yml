@@ -1,0 +1,49 @@
+name: Record puzzle narration ahead
+
+# Gemini TTS kept failing before 17:00 KST (daily quota resets at midnight Pacific = 17:00 KST),
+# so the coming days' narration is recorded right after the reset and the 15:53 preview reads it.
+on:
+  schedule:
+    - cron: '25 8 * * *' # 17:25 KST, after the Gemini daily reset and the 17:00 preview retry
+    - cron: '40 13 * * *' # 22:40 KST backup in case GitHub skips the first one
+  workflow_dispatch:
+    inputs:
+      days:
+        description: How many days ahead to record
+        type: string
+        default: '3'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: puzzle-voice-cache
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Record missing narration clips
+        run: python -u fill_voice_cache.py "${{ inputs.days || '3' }}"
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Save new clips to main
+        run: |
+          git add voice_cache
+          if git diff --cached --quiet; then echo "Nothing new to save."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Record puzzle narration clips ahead"
+          for attempt in 1 2 3; do
+            git pull --rebase -q origin main && git push -q origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

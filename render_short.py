@@ -141,48 +141,89 @@ def bounded_call(function, *, attempts=2, limit=120, **kwargs):
         worker.join(limit)
         if "value" in outcome:
             return outcome["value"]
-        reason = type(outcome["error"]).__name__ if "error" in outcome else f"no reply in {limit}s"
+        reason = (f'{type(outcome["error"]).__name__}: {str(outcome["error"])[:300]}' if "error" in outcome
+                  else f"no reply in {limit}s")
         print(f"::warning::Narration attempt {attempt + 1} failed ({reason}).", flush=True)
         if attempt + 1 < attempts:
             sleep(min(10, limit))
     raise RuntimeError("Gemini narration is unavailable.")
 
 
-def synthesize(phrases, run_dir):
+VOICE_STYLE = "Natural Korean puzzle host. Clear, friendly, conversational. Read only these words."
+VOICE_CACHE = Path(__file__).with_name("voice_cache")
+
+
+def voice_name():
+    return os.environ.get("PUZZLEJAM_VOICE") or "Kore"
+
+
+def voice_cache_path(phrase, voice=None):
+    """Clip recorded ahead of time by fill_voice_cache.py (model, voice, style and words all in the key)."""
+    import hashlib
+
+    key = hashlib.sha1(f"{MODEL}|{voice or voice_name()}|{VOICE_STYLE}|{phrase}".encode()).hexdigest()[:20]
+    return VOICE_CACHE / f"{key}.wav"
+
+
+def gemini_client():
     from google import genai
 
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
-    voice = os.environ.get("PUZZLEJAM_VOICE", "Kore")
+    # No silent SDK retries: a quota (429) answer should fail fast with its real message
+    # instead of waiting out the whole time limit (12-10~12-12 previews before 17:00 KST).
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={
+        "api_version": "v1beta", "timeout": 100_000, "retry_options": {"attempts": 1}})
+
+
+def speak(client, phrase, path, voice=None, *, attempts=2, limit=120):
+    result = bounded_call(
+        client.interactions.create, attempts=attempts, limit=limit,
+        model=MODEL,
+        input=[{"type": "user_input", "content": [{
+            "type": "text", "text": phrase, "annotations": [{
+                "type": "speech_metadata",
+                "style": VOICE_STYLE,
+            }],
+        }]}],
+        response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000},
+        generation_config={"speech_config": [{"voice": voice or voice_name()}]},
+    )
+    if not result.output_audio or not result.output_audio.data:
+        raise RuntimeError("Gemini did not return an audio clip.")
+    pcm = base64.b64decode(result.output_audio.data, validate=True)
+    if len(pcm) % 2:
+        raise RuntimeError("Invalid PCM length from Gemini.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if pcm.startswith(b"RIFF"):
+        path.write_bytes(pcm)
+    else:
+        with wave.open(str(path), "wb") as audio:
+            audio.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            audio.writeframes(pcm)
+    with wave.open(str(path), "rb") as audio:
+        duration = audio.getnframes() / audio.getframerate()
+    if duration < .5:
+        path.unlink()
+        raise RuntimeError(f"Narration clip is only {duration:.2f}s: {phrase}")
+    return duration
+
+
+def synthesize(phrases, run_dir):
+    import shutil
+
+    client = None
     paths, durations = [], []
     for index, phrase in enumerate(phrases):
         path = run_dir / f"voice-{index + 1}.wav"
-        result = bounded_call(
-            client.interactions.create,
-            model=MODEL,
-            input=[{"type": "user_input", "content": [{
-                "type": "text", "text": phrase, "annotations": [{
-                    "type": "speech_metadata",
-                    "style": "Natural Korean puzzle host. Clear, friendly, conversational. Read only these words.",
-                }],
-            }]}],
-            response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000},
-            generation_config={"speech_config": [{"voice": voice}]},
-        )
-        if not result.output_audio or not result.output_audio.data:
-            raise RuntimeError("Gemini did not return an audio clip.")
-        pcm = base64.b64decode(result.output_audio.data, validate=True)
-        if len(pcm) % 2:
-            raise RuntimeError("Invalid PCM length from Gemini.")
-        if pcm.startswith(b"RIFF"):
-            path.write_bytes(pcm)
+        cached = voice_cache_path(phrase)
+        if cached.exists():
+            shutil.copyfile(cached, path)
+            with wave.open(str(path), "rb") as audio:
+                duration = audio.getnframes() / audio.getframerate()
+            print(f"Narration phrase {index + 1}: recorded clip {cached.name}", flush=True)
         else:
-            with wave.open(str(path), "wb") as audio:
-                audio.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
-                audio.writeframes(pcm)
-        with wave.open(str(path), "rb") as audio:
-            duration = audio.getnframes() / audio.getframerate()
-        if duration < .5:
-            raise RuntimeError(f"Narration phrase {index + 1} is only {duration:.2f}s.")
+            print(f"Narration phrase {index + 1}: no recorded clip, asking Gemini", flush=True)
+            client = client or gemini_client()
+            duration = speak(client, phrase, path)
         durations.append(duration)
         paths.append(path)
     return paths, durations

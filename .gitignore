@@ -10,3 +10,4 @@ youtube-oauth*.json
 build/
 *.wav
 *.mp4
+!voice_cache/*.wav
