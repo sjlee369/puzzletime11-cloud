@@ -1,7 +1,8 @@
 """Record the puzzle narration for the coming days ahead of time.
 
-Gemini TTS calls made before 17:00 KST kept failing (12-10~12-12: no answer for 120s, then the
-17:00 retry worked right after the daily quota reset at midnight Pacific). The daily preview now
+Gemini TTS free tier allows 10 requests a day (3 a minute) for the whole key, shared with the science
+and Shorts Factory narration. 12-10~12-12 the previews before 17:00 KST got no answer for 120s; the
+17:00 retry worked right after the daily reset at midnight Pacific. The daily preview now
 reads these recorded clips and only asks Gemini for a phrase that has no clip yet.
 
 Usage: python fill_voice_cache.py [days_ahead]   (needs GEMINI_API_KEY)
@@ -38,7 +39,7 @@ def main():
         except Exception as error:
             failed += 1
             print(f"::warning::Could not record '{phrase}': {type(error).__name__}: {str(error)[:300]}", flush=True)
-        time.sleep(4)
+        time.sleep(21)  # free tier: 3 requests per minute
     if failed:
         print(f"::warning::{failed} phrase(s) still missing; the next run will try again.")
 
