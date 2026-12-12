@@ -62,7 +62,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python shorts_factory/studio.py prepare
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_SHORTS || secrets.GEMINI_API_KEY }}
       - id: package
         run: python daily_video.py sf package
       - uses: actions/upload-artifact@v4

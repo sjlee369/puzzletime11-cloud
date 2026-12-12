@@ -37,7 +37,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Synthesize every sentence with one Gemini voice
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_SCIENCE || secrets.GEMINI_API_KEY }}
           JOBS: ${{ inputs.jobs }}
           VOICE: ${{ inputs.voice }}
           TTS_WORKERS: ${{ inputs.workers }}

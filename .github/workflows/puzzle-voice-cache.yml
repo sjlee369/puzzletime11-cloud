@@ -34,7 +34,7 @@ jobs:
       - name: Record missing narration clips
         run: python -u fill_voice_cache.py "${{ inputs.days || '3' }}"
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_PUZZLE || secrets.GEMINI_API_KEY }}
       - name: Save new clips to main
         run: |
           git add voice_cache

@@ -64,7 +64,7 @@ jobs:
       - if: steps.window.outputs.open == '1'
         run: python pipeline.py prepare
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_PUZZLE || secrets.GEMINI_API_KEY }}
           ALLOW_NO_MUSIC: ${{ vars.PUZZLEJAM_ALLOW_NO_MUSIC }}
           REVISION_ORIGINAL_MESSAGE: ${{ inputs.original_discord_message }}
       - if: steps.window.outputs.open == '1'

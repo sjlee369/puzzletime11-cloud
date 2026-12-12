@@ -55,7 +55,7 @@ jobs:
       - run: python puzzle_episode.py
         env:
           PUZZLE_MODEL: ${{ inputs.model }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_PUZZLE || secrets.GEMINI_API_KEY }}
       - uses: actions/upload-artifact@v4
         with:
           name: puzzlejam-review
