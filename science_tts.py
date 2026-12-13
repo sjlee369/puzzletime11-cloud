@@ -30,7 +30,9 @@ def client():
     if _CLIENT is None:
         from google import genai
         _CLIENT = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
-                               http_options={"api_version": "v1beta", "timeout": CALL_LIMIT * 1000})
+                               # 숨은 SDK 재시도를 끄면 한도 초과(429)가 시간 초과로 가려지지 않고 바로 보인다
+                               http_options={"api_version": "v1beta", "timeout": CALL_LIMIT * 1000,
+                                             "retry_options": {"attempts": 1}})
     return _CLIENT
 
 
@@ -67,7 +69,7 @@ def synth(job, voice, out, pool):
             time.sleep(PAUSE)
             return
         except (FutureTimeout, Exception) as error:
-            print(f"::warning::{job['name']} try {attempt + 1}: {type(error).__name__} {str(error)[:100]}", flush=True)
+            print(f"::warning::{job['name']} try {attempt + 1}: {type(error).__name__} {str(error)[:300]}", flush=True)
             time.sleep(3 * (attempt + 1) + PAUSE * 3)
     raise RuntimeError(f"{job['name']} failed after {TRIES} tries")
 
