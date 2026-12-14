@@ -1,6 +1,6 @@
 # 퍼즐잠깐 · 디스코드 시안 승인과 YouTube 게시
 
-GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 시안을 제작합니다. 한국 시간 오후 4시쯤 Discord에 시안을 전송합니다. 지정된 계정이 18:57 전에 **이 영상 승인**을 누르면 YouTube 쇼츠를 19:00에 예약 공개하고, 연결된 Instagram 릴스는 19:00 이후 처리가 완료되는 대로 공개합니다. 각 파일은 승인한 시안에 기록된 해시를 사용해 확인합니다. 공개가 확인되면 각 채널 계정으로 첫 댓글을 남깁니다.
+GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 합쳐 세로형 시안을 제작합니다. 한국 시간 오후 4시쯤 Discord에 시안을 전송합니다. 승인 기한은 없습니다(시안 파일 보관 90일). 지정된 계정이 19:00 전에 **이 영상 승인**을 누르면 YouTube 쇼츠와 연결된 Instagram 릴스를 19:00에 공개하고, 그 뒤에 누르면 처리가 끝나는 대로 바로 공개합니다. 각 파일은 승인한 시안에 기록된 해시를 사용해 확인합니다. 공개가 확인되면 각 채널 계정으로 첫 댓글을 남깁니다.
 
 > GitHub Actions와 Cloudflare Workers에서 실행하므로 연결을 끝낸 뒤에는 PC를 꺼도 됩니다. GitHub 실행 대기와 각 플랫폼의 영상 처리 시간에 따라 시안 발송과 실제 공개까지 시간이 걸릴 수 있습니다.
 
@@ -98,7 +98,7 @@ YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query
 2. 에피소드 폴더에 `main.mp4`, `shorts.mp4`, 선택 `thumb.jpg`, `meta.json`을 만듭니다. 메타데이터 키는 `main_title`, `main_description`, `shorts_title`, `shorts_description`, `comment`, `tags`(문자열 배열), `publish_date`(`YYYY-MM-DD`), 선택 `containsSyntheticMedia`(기본 `false`)입니다. 설명에 출처를 넣고, 첫 댓글은 주제에 대한 의견을 질문한 뒤 “댓글 남겨 주세요”로 끝냅니다.
 3. `python science_local.py stage <에피소드폴더>`를 실행하면 비공개 영상 ID를 로컬 `staged.json`에 기록합니다. 같은 파일로 다시 실행하면 ID가 기록된 영상은 건너뜁니다. 쇼츠 설명에는 본편 주소가 붙습니다.
 4. 시안을 전달하려면 운영 저장소에서 `main`을 체크아웃한 상태로 `python science_local.py stage <에피소드폴더> --push`를 실행합니다. 이 옵션은 `science-drafts/<공개일>/`의 8 MiB 이하 쇼츠 미리보기와 두 JSON 파일을 커밋·푸시하고 `science-preview` dispatch를 보냅니다. 원본 영상은 노트북에 남습니다. `origin`은 GitHub 저장소이며 Git Credential Manager에 저장소 dispatch 권한이 있는 HTTPS 자격 증명이 있어야 합니다.
-5. 정기 시안은 15:53 KST에 시작해 16:00에 발송합니다. 15:50 전 시작한 dispatch는 15:53까지 최대 15분 기다리며, 더 이른 초안은 정기 실행이 처리합니다. 17:57 전 승인하면 두 영상이 18:00에 예약 공개됩니다(2026-12-05부터). 18:00~23:55 사이 승인은 즉시 공개합니다. 첫 댓글은 18:05 Worker 요청으로 확인합니다. **Science daily YouTube reviews**에서 `check_comments`를 선택하면 공개 확인과 첫 댓글을 다시 시도합니다.
+5. 정기 시안은 15:53 KST에 시작해 16:00에 발송합니다. 15:50 전 시작한 dispatch는 15:53까지 최대 15분 기다리며, 더 이른 초안은 정기 실행이 처리합니다. 시안 날짜의 19:00 전에 승인하면 두 영상이 19:00에 예약 공개되고, 그 뒤 승인은 날짜가 지나도 즉시 공개합니다(2026-12-14부터, 승인 기한 없음·시안 보관 90일). 첫 댓글은 19:00·19:10 Worker 요청 또는 즉시 공개 직후에 확인합니다. **Science daily YouTube reviews**에서 `check_comments`를 선택하면 공개 확인과 첫 댓글을 다시 시도합니다.
 6. `SCIENCE_INSTAGRAM_ENABLED=1`이면 같은 승인 아티팩트의 쇼츠 미리보기를 기존 `science_reels.py`로 공개 시각 이후 릴스 게시에 사용합니다. 과학잠깐 Instagram 연결 검증과 토큰 설정을 마친 뒤 활성화하세요.
 
 ## 공식 문서

@@ -57,7 +57,7 @@ jobs:
             build/daily-video/review.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 90
       - run: python daily_video.py science notify
         if: steps.plan.outputs.ready == '1'
 

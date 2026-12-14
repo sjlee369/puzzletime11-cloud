@@ -76,7 +76,7 @@ jobs:
             build/reel.mp4
             build/review.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
       - name: ${{ inputs.catch_up_previous && 'Send previous episode to Discord' || 'Send preview to Discord' }}
         if: steps.window.outputs.open == '1'
@@ -136,7 +136,7 @@ jobs:
             build/reel.mp4
             build/review.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
       - name: Send preview to Discord
         run: python pipeline.py notify

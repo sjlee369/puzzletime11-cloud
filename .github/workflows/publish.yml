@@ -18,8 +18,10 @@ permissions:
   actions: read
   contents: write
 
+# One group per episode: GitHub keeps only one waiting run per group, so approving several
+# previews in a row would otherwise cancel the ones in between.
 concurrency:
-  group: puzzlejam-publication
+  group: puzzlejam-publication-${{ github.event.client_payload.day || 'recovery' }}
   cancel-in-progress: false
 
 jobs:
@@ -59,12 +61,17 @@ jobs:
           path: build/publication-state.json
           if-no-files-found: error
           retention-days: 1
+      - if: failure()
+        run: python -c "from pipeline import discord; discord('퍼즐잠깐 승인 처리 중 오류가 발생했습니다. 승인 버튼을 다시 누르거나 GitHub Actions 실행 기록을 확인해 주세요.')"
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
   stage-instagram:
     if: github.event_name == 'repository_dispatch' && vars.PUZZLEJAM_INSTAGRAM_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency:
-      group: puzzlejam-instagram-follow-up
+      group: puzzlejam-instagram-${{ github.event.client_payload.day }}
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
@@ -90,7 +97,7 @@ jobs:
       - run: python instagram.py stage
       - run: python instagram.py follow-up
       - if: failure()
-        run: python -c "from pipeline import discord; discord('인스타그램 릴스 접수 실패. GitHub Actions에서 실행 기록을 확인해 주세요.')"
+        run: python -c "from pipeline import discord; discord('인스타그램 릴스 처리 실패. 승인 버튼을 다시 누르면 재시도합니다.')"
   recover-youtube:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

@@ -200,11 +200,9 @@ def notify():
     key = f'{approval_day}:{review["run"]}:{fingerprint}'
     repo_url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}'
     destinations = "유튜브·인스타그램" if os.getenv("PUZZLEJAM_INSTAGRAM_ENABLED") == "1" else "유튜브"
-    timing = (f"23:55까지 승인 · 승인 후 {destinations} 공개" if late else
-              f"18:57까지 승인 · {destinations} 19:00 공개 예정")
     immediate = catch_up or review.get("publish_on_approval") is True
-    if immediate and not late:
-        timing = f"18:57까지 승인 · 승인 후 {destinations} 공개"
+    timing = (f"승인하면 바로 {destinations} 공개 · 승인 기한 없음" if immediate else
+              f"19:00 전 승인은 19:00, 그 뒤 승인은 바로 {destinations} 공개 · 승인 기한 없음")
     action = "approve-late" if late else "approve"
     if revised:
         init_log()
@@ -330,14 +328,13 @@ def approval(*, check=False):
     late = not check and kind == "puzzlejam-approved-late"
     event_type = "puzzlejam-approval-check" if check else "puzzlejam-approved-late" if late else "puzzlejam-approved"
     event, clicked_at = signed_approval(event_type, "check" if check else "late" if late else None)
-    now, publish_at = dates()
-    deadline = late_deadline(now) if late else publish_at - timedelta(minutes=3)
-    if event["day"] != now.date().isoformat() or clicked_at.date() != now.date():
-        raise RuntimeError("Approval is for a different Korean calendar day.")
-    if clicked_at > now + timedelta(seconds=30) or (not check and clicked_at >= deadline) or (late and clicked_at < publish_at):
+    # 승인 기한 없음(사용자 지시 2026-12-14): 시안 날짜의 19:00 전 승인은 19:00 공개, 그 뒤 승인은 즉시 공개.
+    now, _ = dates()
+    day = datetime.strptime(event["day"], "%Y-%m-%d").date()
+    if clicked_at > now + timedelta(seconds=30) or clicked_at.date() < day or (check and now.date() != day):
         raise RuntimeError("The approval click was outside its valid window.")
     event["late"] = late
-    return event, publish_at
+    return event, datetime.combine(day, time(19), KST)
 
 
 def confirm_approval_check():
@@ -480,13 +477,24 @@ def approved_review():
     return review, publish_at, hashlib.sha256(raw).hexdigest()
 
 
+def publishes_now(review, publish_at):
+    return (review.get("publish_on_approval") is True or "approval_day" in review
+            or datetime.now(KST) >= publish_at)
+
+
+def run_in_progress(run):
+    """Another approval run is still publishing this record; the timed follow-up must not repeat its steps."""
+    if not run or run == os.environ.get("GITHUB_RUN_ID"):
+        return False
+    response = github("GET", f"actions/runs/{run}")
+    return response.ok and response.json().get("status") != "completed"
+
+
 def publish():
     review, publish_at, full_hash = approved_review()
     video = BUILD / "review.mp4"
     day = review["day"]
-    approval_day = review.get("approval_day", day)
-    late = review.get("late") is True
-    immediate = review.get("publish_on_approval") is True
+    immediate = publishes_now(review, publish_at)
     service = youtube()
     init_log()
     log, sha = read_log(day)
@@ -513,13 +521,10 @@ def publish():
     status = status[0]["status"]
     now = datetime.now(KST)
     if immediate or (
-        not schedule_matches(status, publish_at) and (late or now >= publish_at - timedelta(minutes=1))
+        not schedule_matches(status, publish_at) and now >= publish_at - timedelta(minutes=1)
     ):
         if not immediate and now < publish_at:
             sleep((publish_at - now).total_seconds())
-        now = datetime.now(KST)
-        if now.date().isoformat() != approval_day or (not immediate and now < publish_at):
-            raise RuntimeError("The original day's public window is unavailable.")
         if status.get("privacyStatus") == "private":
             status = service.videos().update(part="status", body={"id": video_id, "status": {
                 "privacyStatus": "public", "selfDeclaredMadeForKids": False,
@@ -648,6 +653,9 @@ def follow_up(*, video_id=None, publication_day=None):
         return
     day = publication_day or now.date().isoformat()
     log, sha = read_log(day)
+    if publication_day is None and log and log["state"] != "commented" and run_in_progress(log.get("publication_run")):
+        print("The approval run is still publishing this video.")
+        return
     if not log or log["state"] not in {"scheduled", "schedule_unconfirmed", "uploaded_private", "published"}:
         if log and log["state"] in {"uploading", "recovery_uploading"}:
             raise RuntimeError("An upload attempt has no recorded outcome. Check YouTube Studio.")

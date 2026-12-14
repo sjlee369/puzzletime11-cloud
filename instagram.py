@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from pipeline import BUILD, KST, approved_review, dates, discord, file_hash, init_log, read_log, write_log
+from pipeline import BUILD, KST, approved_review, dates, discord, file_hash, init_log, publishes_now, read_log, run_in_progress, write_log
 
 HOST = "https://graph.facebook.com"
 UPLOAD = "https://rupload.facebook.com/ig-api-upload"
@@ -76,9 +76,12 @@ def stage():
         raise RuntimeError("The Reels file does not match the approved preview.")
     target = account()
     day = review["day"]
-    publish_now = review.get("publish_on_approval") is True or "approval_day" in review
+    publish_now = publishes_now(review, publish_at)
     init_log()
     record, sha = read_log(day, directory=LOG_DIR)
+    if (record and record["review_sha256"] == digest and not record.get("media_id")
+            and container_status(record["container"]) in {"EXPIRED", "ERROR"}):
+        record = None  # Meta drops unpublished uploads after 24 hours; approving again uploads afresh.
     if record:
         if record["review_sha256"] != digest:
             raise RuntimeError("A different Reels preview was already approved for this day.")
@@ -97,11 +100,11 @@ def stage():
             "container": object_id(response.get("id")), "caption": review["instagram_caption"],
             "comment": review["instagram_comment"], "title": review["titles"][0],
         }
+        record["publication_run"] = os.environ["GITHUB_RUN_ID"]
         if publish_now:
             record["publish_on_approval"] = True
-        if "approval_day" in review:
-            record["approval_day"] = review["approval_day"]
-        sha = save(day, record)
+            record["approval_day"] = datetime.now(KST).date().isoformat()
+        sha = save(day, record, sha)
 
     container = object_id(record["container"])
     if container_status(container) != "FINISHED":
@@ -133,7 +136,7 @@ def find_published(target, day, caption):
     matches = [
         entry["id"] for entry in result.get("data", [])
         if entry.get("caption") == caption and entry.get("media_product_type") == "REELS"
-        and datetime.fromisoformat(entry["timestamp"]).astimezone(KST).date() == date.fromisoformat(day)
+        and datetime.fromisoformat(entry["timestamp"]).astimezone(KST).date() >= date.fromisoformat(day)
     ]
     if len(matches) != 1:
         raise RuntimeError("Instagram marked the Reel published but its media ID is uncertain. Check the profile.")
@@ -165,6 +168,9 @@ def follow_up(*, publication_day=None):
         return
     if publication_day is None and now < publish_at and record.get("publish_on_approval") is not True:
         print("The scheduled Instagram public time has not arrived.")
+        return
+    if publication_day is None and run_in_progress(record.get("publication_run")):
+        print("The approval run is still publishing this Reel.")
         return
 
     target = account()

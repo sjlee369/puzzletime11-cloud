@@ -18,6 +18,7 @@ on:
           - follow-up
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:

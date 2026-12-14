@@ -36,16 +36,11 @@ function approvalOpen(day, action) {
     const start = Date.parse(`${day}T00:00:00+09:00`) - 86400000;
     return now >= start && now < Date.parse(`${day}T21:50:00+09:00`);
   }
-  if (new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) !== day) return false;
-  if (action === "check" || action === "science-approve") return true;
-  if (action === "science-yt-approve") {
-    return now < Date.parse(`${day}T17:57:00+09:00`) ||
-      (now >= Date.parse(`${day}T18:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`));
+  if (action === "check" || action === "science-approve") {
+    return new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) === day;
   }
-  if (action === "approve-late") {
-    return now >= Date.parse(`${day}T19:00:00+09:00`) && now < Date.parse(`${day}T23:55:00+09:00`);
-  }
-  return now < Date.parse(`${day}T18:57:00+09:00`);
+  // 퍼즐잠깐·과학잠깐은 승인 기한 없음(2026-12-14). 19:00 전후 처리는 GitHub 쪽에서 판단한다.
+  return now >= Date.parse(`${day}T00:00:00+09:00`);
 }
 
 async function dispatchToGitHub(env, eventType, payload) {
@@ -90,7 +85,7 @@ async function dispatch(env, event, payload, action) {
   } catch (error) {
     console.error(error.name, "Discord approval dispatch failed");
     message = check ? "GitHub에 테스트 요청을 보내지 못했어요. 연결 설정을 확인해 주세요."
-      : "GitHub로 승인을 전달하지 못했어요. 연결 상태를 확인한 뒤 마감 전 다시 눌러 주세요.";
+      : "GitHub로 승인을 전달하지 못했어요. 연결 상태를 확인한 뒤 다시 눌러 주세요.";
   }
   const response = await fetch(`${discordApi}/webhooks/${env.DISCORD_APPLICATION_ID}/${event.token}/messages/@original`, {
     method: "PATCH",

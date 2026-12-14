@@ -21,7 +21,8 @@ from pipeline import (
 SF_CHANNEL = "UC9a0USI3s-RZU0vAHVZ1F0Q"
 SCIENCE_CHANNEL = "UCDoO01RJE5DUYbURT3YuTQQ"
 SLOTS = ("0800", "1300", "1500", "1700", "1900", "2000", "2100")  # 2026-12-10부터 17/19/20/21시 사용(그 전 편은 13/15/17/19, 0800·2100 호환)
-SCIENCE_SLOT = "1800"  # 과학잠깐 공개 18:00 KST (사용자 지시 2026-12-05)
+SCIENCE_SLOT = "1900"  # 과학잠깐 공개 19:00 KST, 승인 기한 없음 (사용자 지시 2026-12-14)
+SCIENCE_SLOTS = ("1800", SCIENCE_SLOT)  # 1800: 2026-12-14까지 보낸 시안
 SCIENCE_PREVIEW_LOG = "science-preview-log"
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PREVIEW_LIMIT = 8 * 1024 * 1024
@@ -146,7 +147,7 @@ def notify(kind):
         ):
             print("과학잠깐 시안을 이미 전송했습니다.")
             return
-        content = (f'**과학잠깐 시안** · 17:57까지 승인하면 18:00 예약 공개 · 그 뒤 승인은 즉시 공개\n'
+        content = (f'**과학잠깐 시안** · 19:00 전 승인은 19:00, 그 뒤 승인은 바로 공개 · 승인 기한 없음\n'
                    f'본편 {review["main_title"]} · https://studio.youtube.com/video/{review["main_id"]}/edit\n'
                    f'쇼츠 {review["shorts_title"]} · https://studio.youtube.com/video/{review["shorts_id"]}/edit')
         preview = work / "video.mp4"
@@ -173,12 +174,12 @@ def authorize(kind):
     event, clicked = signed_approval(KINDS[kind][0], "sf" if kind == "sf" else "science-yt")
     now = datetime.now(KST)
     day = date.fromisoformat(event["day"])
-    if clicked > now + timedelta(seconds=30) or now.date() > day + timedelta(days=1):
+    if clicked > now + timedelta(seconds=30) or (kind == "sf" and now.date() > day + timedelta(days=1)):
         raise RuntimeError("Approval is outside the publication window.")
     if kind == "sf":
         valid = day - timedelta(days=1) <= clicked.date() <= day and clicked < publish_time(event["day"], "2150")
     else:
-        valid = clicked.date() == day and (clicked.time() < time(18, 57) or time(19) <= clicked.time() < time(23, 55))
+        valid = clicked.date() >= day
     if not valid:
         raise RuntimeError("Approval was clicked outside its valid window.")
     return event, clicked
@@ -193,7 +194,7 @@ def approved_review(kind):
     slot = review["slot"]
     if (review["kind"], review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]) != (
         kind, event["day"], event["run"], event["fingerprint"]
-    ) or file_hash(video) != review["video_sha256"] or slot not in (SLOTS if kind == "sf" else (SCIENCE_SLOT,)):
+    ) or file_hash(video) != review["video_sha256"] or slot not in (SLOTS if kind == "sf" else SCIENCE_SLOTS):
         raise RuntimeError("The artifact does not match the approved preview.")
     planned = publish_time(review["day"], slot)
     if planned.isoformat() != review["publish_at"]:
@@ -286,6 +287,8 @@ def publish(kind):
         record["videos"] = [{"id": video_id, "title": review["title"]}]
         record["state"] = "scheduling"
         sha = write_log(key, record, sha, directory=directory)
+    if kind == "science" and timedelta(0) < planned - datetime.now(KST) < timedelta(minutes=2):
+        sleep((planned - datetime.now(KST)).total_seconds() + 1)  # YouTube rejects a schedule that is about to pass.
     for item in record["videos"]:
         current = current_status[item["id"]] if kind == "science" else status_of(service, item["id"], channel)
         if kind == "science" and current.get("privacyStatus") != "public" and not schedule_matches(current, planned):
@@ -295,8 +298,9 @@ def publish(kind):
         confirm_schedule(current, planned)
     record["state"] = "scheduled"
     write_log(key, record, sha, directory=directory)
+    released = "바로 공개됨" if datetime.now(KST) >= planned else f"공개 시각 {planned:%H:%M} KST"
     links = "\n".join(f'https://youtu.be/{item["id"]} · {item["title"]}' for item in record["videos"])
-    discord(f'{key} · YouTube 승인 처리 완료 · 공개 시각 {planned:%H:%M} KST\n{links}')
+    discord(f'{key} · YouTube 승인 처리 완료 · {released}\n{links}')
     output(late=int(datetime.now(KST) >= planned))
 
 
