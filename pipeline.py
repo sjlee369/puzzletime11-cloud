@@ -179,6 +179,12 @@ def write_preview_files(manifest, video):
         raise RuntimeError("Discord preview exceeds the attachment limit configured by this workflow.")
 
 
+def playlist_notice(day):
+    from playlist import notice
+
+    return notice(day)
+
+
 def notify():
     raw = (BUILD / "review.json").read_bytes()
     review = json.loads(raw)
@@ -217,7 +223,8 @@ def notify():
          "**교체 시안**\n" if revised else "")
         + (f"**{day} 누락분 복구**\n" if catch_up else "")
         + f'**{review["titles"][0]}**\n발송 {now:%Y-%m-%d %H:%M} KST · {timing}'
-        + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다."),
+        + (f'\n음악 · {review["music"]}' if review["music"] else "\n나레이션만 들어간 시안입니다.")
+        + playlist_notice(datetime.strptime(day, "%Y-%m-%d").date()),
         [
             {"type": 2, "style": 3, "label": "승인 후 공개" if immediate else "이 영상 승인",
              "custom_id": action + ":" + key},

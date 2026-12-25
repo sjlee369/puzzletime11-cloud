@@ -60,6 +60,12 @@ GitHub Actions가 3D 도트 회전 착시와 Gemini 한국어 나레이션을 �
 
 `oauth-site/`에 OAuth 앱의 홈페이지와 개인정보처리방침이 있습니다. 두 페이지를 같은 호스트에 배포하고 Google Auth Platform의 브랜딩에 URL을 등록합니다. 도메인 소유권 확인이 요구되면 Google Search Console에서 프로젝트 소유자 계정으로 확인합니다. [Google 브랜딩 요구 사항](https://developers.google.com/identity/verification/authentication-verification)
 
+### 편성표 (2026-12-25부터)
+
+- 날짜별 내용은 [`playlist.py`](playlist.py)의 목록 순서로 정합니다. 회전 물체와 다른 착시(숨은 그림, 잔상, 찾기 퀴즈 등)를 섞고, 목록 안에서 같은 내용은 두 번 나오지 않습니다.
+- 회전이 아닌 장면은 [`illusions.py`](illusions.py)가 그립니다. 새 편은 목록 **끝에** 추가하고 `python playlist.py`로 검사합니다. 이미 공개한 소재, 같은 제목, 이틀 연속 같은 종류, 겹치는 나레이션 시간을 걸러 냅니다.
+- 새 소재가 7편 이하로 남으면 Discord 시안에 남은 편수를 적고, 다 떨어지면 예전 편을 다시 보냈다고 표시합니다.
+
 ### 회전 착시 연출 기준
 
 YouTube의 [생각만으로 회전](https://www.youtube.com/results?search_query=%EC%83%9D%EA%B0%81%EB%A7%8C%EC%9C%BC%EB%A1%9C+%ED%9A%8C%EC%A0%84) 검색에서 중복을 뺀 결과 100개의 제목을 비교했습니다. 그중 12개의 화면을 확인했습니다. [의자](https://www.youtube.com/shorts/GjQzOeSIH4E)는 색을 입힌 좌판으로 형태가 빨리 읽히고, [찻잔](https://www.youtube.com/shorts/yAxrZIaCZAk)과 [큐브](https://www.youtube.com/shorts/Sca-Oc5Zci0)는 접시와 모서리처럼 찾기 쉬운 부분에 시선을 유도합니다. [풍선](https://www.youtube.com/shorts/riUOYBddYGk)처럼 아는 물체와 [점군](https://www.youtube.com/shorts/6P85yd7dL9M)처럼 추상적인 소재를 번갈아 활용할 수 있습니다.

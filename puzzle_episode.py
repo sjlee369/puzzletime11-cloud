@@ -19,7 +19,7 @@ def make_plan(day, model_name=None):
     if model_name is None:
         model_name = os.environ.get("PUZZLE_MODEL", "dino")
     model = load_model(model_name)
-    plan = rs.episode(day)
+    plan = rs.rotation_plan(day, model_name)
     base = f"이 {model.NAME}, 반대로 돌게 할 수 있나요?"
     plan.update(subject=model.NAME, detail=model_name, profile=None, color=rs.PALETTES[model.PALETTE_INDEX],
                 title=f"{base} {model.EMOJI}",

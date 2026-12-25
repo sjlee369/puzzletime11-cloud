@@ -8,6 +8,7 @@ MODEL_NAMES = (
     "dino", "penguin", "rabbit", "whale", "owl", "turtle", "bear", "fox", "duck",
     "elephant", "giraffe", "snail", "deer", "squirrel", "frog",
     "chair", "car", "airplane", "rocket",
+    "snowman", "ballerina", "octopus", "sailboat",
 )
 
 

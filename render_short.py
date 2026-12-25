@@ -4,12 +4,14 @@ from math import cos, sin, tau
 from pathlib import Path
 import base64
 import os
+import re
 import subprocess
 import wave
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 import dog_model
+import playlist
 import sdf_points
 
 MODEL = 'gemini-3.8-flash-tts'
@@ -84,23 +86,30 @@ def background(accent):
 
 def episode(day):
     offset = (day - date(2026, 1, 1)).days
+    if day >= playlist.START:
+        item = playlist.entry(day)
+        return rotation_plan(day, item["model"]) if "model" in item else illusion_plan(day, item)
     if day >= SDF_START:
-        detail = SDF_ROTATION[(day - SDF_START).days % len(SDF_ROTATION)]
-        model = sdf_points.load_model(detail)
-        name, profile, subject_emoji = model.NAME, None, model.EMOJI
-        color = PALETTES[model.PALETTE_INDEX]
-    else:
-        subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
-        name, profile, detail = OBJECTS[subject_index]
-        if day == date(2026, 11, 28):
-            name, profile, detail = "우산", None, "umbrella"
-        subject_emoji = OBJECT_EMOJIS[name]
-        color = PALETTES[(offset // len(OBJECTS) + offset) % len(PALETTES)]
+        return rotation_plan(day, SDF_ROTATION[(day - SDF_START).days % len(SDF_ROTATION)])
+    subject_index = (day - date(2026, 11, 26)).days % len(OBJECTS)
+    name, profile, detail = OBJECTS[subject_index]
+    if day == date(2026, 11, 28):
+        name, profile, detail = "우산", None, "umbrella"
+    color = PALETTES[(offset // len(OBJECTS) + offset) % len(PALETTES)]
+    return rotation_text(day, name, profile, detail, color, OBJECT_EMOJIS[name])
+
+
+def rotation_plan(day, model_name):
+    model = sdf_points.load_model(model_name)
+    return rotation_text(day, model.NAME, None, model_name, PALETTES[model.PALETTE_INDEX], model.EMOJI)
+
+
+def rotation_text(day, name, profile, detail, color, subject_emoji):
     first = (
         f"{name}, 어느 쪽으로 돌고 있나요?",
         f"지금 이 {name}, 어느 쪽으로 보이나요?",
         f"{name}의 회전 방향을 바꿔 볼까요?",
-    )[offset % 3]
+    )[(day - date(2026, 1, 1)).days % 3]
     title_base = f"이 {name}, 반대로 돌게 할 수 있나요?"
     title_candidates = [f"{title_base} {emoji}" for emoji in (subject_emoji, "✨", "👀")]
     return {
@@ -119,6 +128,31 @@ def episode(day):
                    "이번엔 같은 점이 뒤로 지나간다고 생각해 봐요.", "방향이 바뀌어 보였나요?"],
         "hints": (("금빛 점이 ", "앞으로", " 지나간다고 생각해 봐요"),
                   ("같은 점이 ", "뒤로", " 지나간다고 생각해 봐요")),
+    }
+
+
+def illusion_plan(day, item):
+    """Plan for a playlist.py entry drawn by illusions.py."""
+    candidates = [f'{item["title"]} {emoji}' for emoji in (item["emoji"], "✨", "👀")]
+    comment = item["comment"]
+    return {
+        "scene": item["scene"],
+        "variant": item.get("variant"),
+        "odd": item.get("odd"),
+        "subject": item["title"],
+        "seed": playlist.START.toordinal() + playlist.EPISODES.index(item),
+        "color": PALETTES[item["color"]],
+        "headline": item["headline"],
+        "ending": item["ending"],
+        "title": candidates[0],
+        "title_candidates": candidates,
+        "youtube_comment": comment,
+        "instagram_comment": comment + ". 다음 착시도 보고 싶다면 팔로우해 주세요!",
+        "description": item["about"] + "\n\n#퍼즐잠깐 #착시 #착시현상 #쇼츠",
+        "speech": [re.sub(r"[\[\]]| \|", "", line) for line in item["speech"]],
+        "captions": item["speech"],
+        "offsets": item.get("offsets", playlist.OFFSETS),
+        "slots": item.get("slots", playlist.SLOTS),
     }
 
 
@@ -458,10 +492,18 @@ def graphics(plan, times, durations):
     draw = ImageDraw.Draw(bg)
     draw.ellipse((126, 161, 139, 174), fill=plan["color"])
     draw.text((154, 151), "퍼즐잠깐", font=font(31), fill="#D1DAE8", anchor="lt")
-    draw.text((125, 224), "생각만으로", font=font(88), fill="#F6F8FC", anchor="lt")
-    draw.text((130, 334), "회전 방향을 바꿀 수 있나요?", font=font(56), fill=plan["color"], anchor="lt")
+    first_line, second_line = plan.get("headline", ("생각만으로", "회전 방향을 바꿀 수 있나요?"))
+    draw.text((125, 224), first_line, font=fitted(draw, first_line, 88, 830), fill="#F6F8FC", anchor="lt")
+    draw.text((130, 334), second_line, font=fitted(draw, second_line, 56, 830), fill=plan["color"], anchor="lt")
     cards = [(0, DURATION, bg)]
     face = font(49)
+    if "captions" in plan:
+        for index, text in enumerate(plan["captions"]):
+            image = bg.copy()
+            draw_caption(ImageDraw.Draw(image), text, face)
+            cards.append((times[index], times[index + 1] - .12 if index < 3 else 16, image))
+        cards.append((16, 19.55, with_ending(bg, plan)))
+        return bg, cards
     for index, (start, duration, phrase) in enumerate(zip(times, durations, plan["speech"])):
         end = min(15.9, start + duration + .27)
         image = bg.copy()
@@ -486,16 +528,57 @@ def graphics(plan, times, durations):
             d.text((CENTER_X, 1332 + 65 * line_num), line, font=face, anchor="mt",
                    fill="#F9FAFD", stroke_width=2, stroke_fill="#090E17")
         cards.append((start, end, image))
-    ending = bg.copy()
-    draw_ending(ending, plan["color"], "구독", y=1312)
-    cards.append((16, 19.55, ending))
+    cards.append((16, 19.55, with_ending(bg, plan)))
     return bg, cards
 
 
-def draw_ending(image, accent, action, y=12):
+def fitted(draw, text, size, width):
+    while draw.textlength(text, font=font(size)) > width:
+        size -= 2
+    return font(size)
+
+
+def draw_caption(draw, text, face, width=800):
+    """One or two centred lines; words inside [brackets] turn gold."""
+    words, gold = [], False
+    for word in text.split():
+        pieces = []
+        for piece in re.split(r"([\[\]])", word):
+            if piece in "[]":
+                gold = piece == "[" if piece else gold
+            else:
+                pieces.append((piece, gold))
+        words.append(pieces)
+
+    def measure(line):
+        return draw.textlength(" ".join("".join(p for p, _ in word) for word in line), font=face)
+
+    lines = [words]
+    if [("|", False)] in words:
+        cut = words.index([("|", False)])
+        lines = [words[:cut], words[cut + 1:]]
+    elif measure(words) > width:
+        cut = min(range(1, len(words)), key=lambda i: abs(measure(words[:i]) - measure(words[i:])))
+        lines = [words[:cut], words[cut:]]
+    for number, line in enumerate(lines):
+        x, y = CENTER_X - measure(line) / 2, 1332 + 65 * number
+        for word in line:
+            for piece, focus in word:
+                draw.text((x, y), piece, font=face, fill="#FFD484" if focus else "#F9FAFD", anchor="la")
+                x += draw.textlength(piece, font=face)
+            x += draw.textlength(" ", font=face)
+
+
+def with_ending(bg, plan):
+    image = bg.copy()
+    draw_ending(image, plan["color"], "구독", y=1312, question=plan.get("ending"))
+    return image
+
+
+def draw_ending(image, accent, action, y=12, question=None):
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((143, y, 897, y + 174), radius=30, fill="#111A29", outline="#2E3A4D", width=2)
-    draw.text((CENTER_X, y + 27), "방향이 바뀌었나요?", font=font(39), fill=accent, anchor="mt")
+    draw.text((CENTER_X, y + 27), question or "방향이 바뀌었나요?", font=font(39), fill=accent, anchor="mt")
     draw.text((CENTER_X, y + 89), f"좋아요와 {action} 부탁드려요", font=font(53),
               fill="#F9FAFD", anchor="mt")
 
@@ -504,7 +587,7 @@ def render(plan, run_dir, music=None):
     from imageio_ffmpeg import get_ffmpeg_exe
 
     voice_paths, durations = synthesize(plan["speech"], run_dir)
-    offsets, voice_slots = VOICE_OFFSETS, VOICE_SLOTS
+    offsets, voice_slots = plan.get("offsets", VOICE_OFFSETS), plan.get("slots", VOICE_SLOTS)
     filters, caption_durations = [], []
     for index, (offset, duration, slot) in enumerate(zip(offsets, durations, voice_slots)):
         speed = max(1, duration / slot)
@@ -517,7 +600,12 @@ def render(plan, run_dir, music=None):
     narration = "[v0][v1][v2][v3]amix=inputs=4:normalize=0,highpass=f=70,apad"
     bg, cards = graphics(plan, offsets, caption_durations)
     surface = bg.crop((0, TILE_TOP, WIDTH, TILE_TOP+TILE_HEIGHT))
-    cloud = points(plan)
+    if "scene" in plan:
+        import illusions
+
+        scene = illusions.SCENES[plan["scene"]](plan, surface)
+    else:
+        scene, cloud = None, points(plan)
     ffmpeg = get_ffmpeg_exe()
     destination = run_dir / "review.mp4"
     if music is None:
@@ -544,7 +632,9 @@ def render(plan, run_dir, music=None):
         with encoder.stdin:
             for i in range(FPS*DURATION):
                 phase = i % PERIOD
-                if i < PERIOD:
+                if scene:
+                    element = scene(i / FPS)
+                elif i < PERIOD:
                     element = ImageChops.add(surface, tile(cloud, phase))
                     cache.append(element.tobytes())
                 else:
@@ -562,7 +652,7 @@ def render_reel(source, plan, run_dir):
     from imageio_ffmpeg import get_ffmpeg_exe
 
     ending = background(plan["color"]).crop((0, 1300, WIDTH, 1498))
-    draw_ending(ending, plan["color"], "팔로우")
+    draw_ending(ending, plan["color"], "팔로우", question=plan.get("ending"))
     overlay = run_dir / "instagram-ending.png"
     ending.save(overlay)
     reel = run_dir / "reel.mp4"
