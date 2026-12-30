@@ -5,6 +5,10 @@ on:
       publish_date:
         description: Publication date (YYYY-MM-DD), default tomorrow KST
         type: string
+      check_only:
+        description: Check pending slots without rendering or sending
+        type: boolean
+        default: false
   repository_dispatch:
     types: [shorts-factory-batch, shorts-factory-approved]
   schedule:
@@ -37,13 +41,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install "requests>=2.32,<3"
       - id: plan
         run: python daily_video.py sf find
   preview:
     needs: plan
-    if: needs.plan.outputs.ready == '1'
+    if: needs.plan.outputs.ready == '1' && inputs.check_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: sf-preview-${{ needs.plan.outputs.day }}-${{ matrix.slot }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -60,12 +68,17 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - run: python shorts_factory/studio.py prepare
+      - id: gate
+        run: python daily_video.py sf check
+      - if: steps.gate.outputs.ready == '1'
+        run: python shorts_factory/studio.py prepare
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_SHORTS || secrets.GEMINI_API_KEY }}
       - id: package
+        if: steps.gate.outputs.ready == '1'
         run: python daily_video.py sf package
-      - uses: actions/upload-artifact@v4
+      - if: steps.gate.outputs.ready == '1'
+        uses: actions/upload-artifact@v4
         with:
           name: sf-review-${{ steps.package.outputs.fingerprint }}
           path: |
@@ -74,7 +87,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - run: python daily_video.py sf notify
+      - if: steps.gate.outputs.ready == '1'
+        run: python daily_video.py sf notify
 
   publish:
     if: github.event.action == 'shorts-factory-approved'

@@ -14,7 +14,7 @@ from time import sleep
 from zipfile import ZipFile
 
 from pipeline import (
-    BUILD, KST, LOG_BRANCH, ROOT, discord, file_hash, github, init_log,
+    BUILD, KST, LOG_BRANCH, ROOT, DiscordRejected, discord, file_hash, github, init_log,
     json_bytes, read_log, schedule_matches, signed_approval, write_log, youtube,
 )
 
@@ -24,6 +24,7 @@ SLOTS = ("0800", "1300", "1500", "1700", "1900", "2000", "2100")  # 2026-12-10�
 SCIENCE_SLOT = "1900"  # 과학잠깐 공개 19:00 KST, 승인 기한 없음 (사용자 지시 2026-12-14)
 SCIENCE_SLOTS = ("1800", SCIENCE_SLOT)  # 1800: 2026-12-14까지 보낸 시안
 SCIENCE_PREVIEW_LOG = "science-preview-log"
+SF_PREVIEW_LOG = "shorts-factory-preview-log"
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PREVIEW_LIMIT = 8 * 1024 * 1024
 KINDS = {
@@ -57,11 +58,39 @@ def requested_day(kind):
     return date.fromisoformat(raw).isoformat()
 
 
+def sf_preview_status(day, slot):
+    # Run IDs and video hashes can change when the same slot is rendered again.
+    key = f"{day}-{slot}"
+    record, sha = read_log(key, directory=SF_PREVIEW_LOG)
+    if record is not None and record.get("state") != "failed":
+        if record.get("state") == "delivered":
+            print(f"{key}: 시안을 이미 보냈습니다.")
+        else:
+            print(f"::warning::{key}: 발송 중이거나 결과가 불확실합니다. 디스코드를 확인하세요.")
+        return False, sha
+    # Older approvals predate the preview ledger.
+    if read_log(key, directory=KINDS["sf"][2])[0] is not None:
+        print(f"{key}: 승인 처리 기록이 있어 시안을 건너뜁니다.")
+        return False, sha
+    return True, sha
+
+
+def check_preview(kind):
+    # A run may have waited behind another job for this very same slot.
+    slot = os.environ["EPISODE_SLOT"]
+    if kind != "sf" or slot not in SLOTS:
+        raise RuntimeError("Unknown preview slot.")
+    output(ready=int(sf_preview_status(requested_day(kind), slot)[0]))
+
+
 def find_previews(kind):
     day = requested_day(kind)
     if kind == "sf":
         root = ROOT / "shorts_factory" / "episodes" / day
-        slots = [slot for slot in SLOTS if (root / slot / "episode.json").is_file()]
+        init_log()
+        slots = [slot for slot in SLOTS if (root / slot / "episode.json").is_file()
+                 and sf_preview_status(day, slot)[0]]
+        print(f"{day} pending preview slots: {slots}")
         output(day=day, slots=json.dumps(slots), ready=int(bool(slots)))
         return
     draft = ROOT / "science-drafts" / day
@@ -155,10 +184,29 @@ def notify(kind):
         raise RuntimeError("Discord preview exceeds the 8 MiB limit.")
     button = ":".join([KINDS[kind][1], review["day"], review["run"], hashlib.sha256(raw).hexdigest()[:24]])
     run = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{review["run"]}'
-    discord(content + f'\n첫 댓글 · {review["comment"]}', [
+    buttons = [
         {"type": 2, "style": 3, "label": "YouTube 공개 승인", "custom_id": button},
         {"type": 2, "style": 5, "label": "시안 파일 · 메타데이터", "url": run},
-    ], preview, notify_user=os.getenv("DISCORD_APPROVER_ID"))
+    ]
+    if kind == "sf":
+        day, slot = review["day"], review["slot"]
+        key = f"{day}-{slot}"
+        allowed, sha = sf_preview_status(day, slot)
+        if not allowed:
+            return
+        # Conditional create/update protects overlapping plans. Keep the claim
+        # if the POST outcome or the final log update is uncertain.
+        claim = {"state": "sending", "run": review["run"], "fingerprint": button.split(":")[-1]}
+        claim_sha = write_log(key, claim, sha, directory=SF_PREVIEW_LOG)
+    try:
+        discord(content + f'\n첫 댓글 · {review["comment"]}', buttons, preview,
+                notify_user=os.getenv("DISCORD_APPROVER_ID"))
+    except DiscordRejected:
+        if kind == "sf":
+            write_log(key, dict(claim, state="failed"), claim_sha, directory=SF_PREVIEW_LOG)
+        raise
+    if kind == "sf":
+        write_log(key, dict(claim, state="delivered"), claim_sha, directory=SF_PREVIEW_LOG)
     if kind == "science":
         draft = ROOT / "science-drafts" / review["day"]
         for name, label in (("thumb.jpg", "본편 썸네일"), ("thumb_shorts.jpg", "쇼츠 세로 표지")):
@@ -408,7 +456,7 @@ def release_science_reel(kind):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=KINDS)
-    operations = {"find": find_previews, "package": package, "notify": notify, "authorize": authorize,
+    operations = {"find": find_previews, "check": check_preview, "package": package, "notify": notify, "authorize": authorize,
                   "publish": publish, "comment": comments, "release-reel": release_science_reel}
     parser.add_argument("operation", choices=operations)
     args = parser.parse_args()

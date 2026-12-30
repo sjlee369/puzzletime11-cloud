@@ -42,6 +42,10 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+class DiscordRejected(RuntimeError):
+    """Discord rejected the request, with no earlier uncertain delivery."""
+
+
 def discord(content, buttons=None, attachment=None, notify_user=None):
     import requests
 
@@ -62,6 +66,7 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
                                        {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
                                        .get(attachment.suffix.lower(), "video/mp4"))},
             }
+        uncertain = False
         for attempt in range(3):
             if stream:
                 stream.seek(0)
@@ -73,6 +78,7 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
                     timeout=(10, 35), **kwargs,
                 )
             except (requests.ConnectionError, requests.Timeout):
+                uncertain = True
                 if attempt == 2:
                     raise RuntimeError("Discord did not respond after three delivery attempts.") from None
             else:
@@ -81,13 +87,15 @@ def discord(content, buttons=None, attachment=None, notify_user=None):
                         print(f"Discord accepted the preview attachment (message {response.json()['id']}).")
                     return
                 status = response.status_code
+                uncertain |= not (400 <= status < 500 and status != 408)
+                error = RuntimeError if uncertain else DiscordRejected
                 if status == 429:
                     try:
                         delay = float(response.headers.get("Retry-After") or response.json()["retry_after"])
                     except (KeyError, TypeError, ValueError):
-                        raise RuntimeError("Discord rate limited delivery without a usable retry delay.") from None
+                        raise error("Discord rate limited delivery without a usable retry delay.") from None
                 if attempt == 2 or status not in {429, 500, 502, 503, 504} or not 0 <= delay <= 15:
-                    raise RuntimeError(f"Discord message failed with HTTP {status}.")
+                    raise error(f"Discord message failed with HTTP {status}.")
             sleep(delay)
 
 
