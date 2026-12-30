@@ -281,7 +281,103 @@ def hook_tag(ep):
     return tag
 
 
+class StoryScreen(Screen):
+    """Portrait cover and tighter, cue-driven cuts for new stories."""
+
+    def make_base(self, ep):
+        base = Image.new("RGB", (W, H), "#111114")
+        header = Image.new("RGBA", (W, 438))
+        d = ImageDraw.Draw(header)
+        with Image.open(HERE / "profile.png") as src:
+            logo = ImageOps.fit(src.convert("RGB"), (90, 90), Image.LANCZOS, bleed=.105)
+        mask = Image.new("L", logo.size)
+        ImageDraw.Draw(mask).ellipse((0, 0, 89, 89), fill=255)
+        header.paste(logo.resize((64, 64), Image.LANCZOS), (54, 81), mask.resize((64, 64), Image.LANCZOS))
+        d.text((133, 113), "쇼츠공장", font=small(38), fill=WHITE, anchor="lm")
+        tag = hook_tag(ep)
+        tw = round(d.textlength(tag, font=small(31)))
+        d.rounded_rectangle((305, 86, 345 + tw, 140), radius=26, fill=YELLOW)
+        d.text((325, 112), tag, font=small(31), fill="#111114", anchor="lm")
+        lines = ep["title"]
+        for line, y, size, color in zip(lines, (230, 350), (104, 116), (WHITE, YELLOW)):
+            d.text((58, y), line, font=fitted(d, line, size, 904), anchor="lm", fill=color,
+                   stroke_width=3, stroke_fill="#111114")
+        base.paste(header, (0, 0), header)
+        self.header = header
+        self.overlay = self.cover_overlay()
+        return base
+
+    def image(self, key, cover):
+        cache_key = (key, cover)
+        if cache_key not in self.cache:
+            path = self.root / "images" / (key + ".jpg")
+            if not path.is_file():
+                path = path.with_suffix(".png")
+            with Image.open(path) as src:
+                self.cache[cache_key] = ImageOps.fit(
+                    src.convert("RGB"), (W, H if cover else 1040), Image.LANCZOS,
+                    centering=(.5, .38))
+        return self.cache[cache_key]
+
+    def cover_overlay(self):
+        overlay = Image.new("RGBA", (W, H))
+        fade = Image.new("L", (W, H))
+        fade.paste(Image.fromarray(np.repeat(np.interp(np.arange(600), [0, 135, 365, 599],
+                                                   [196, 176, 125, 0]).astype("uint8")[:, None], W, 1)))
+        overlay.putalpha(fade)
+        overlay.alpha_composite(self.header)
+        return overlay
+
+    def frame(self, cues, cuts, t):
+        c = max(k for k, q in enumerate(cues) if q[0] <= t + 1e-6)
+        i = max(k for k, q in enumerate(cuts) if q[0] <= t + 1e-6)
+        a, b, key = cuts[i]
+        cover = c == 0
+        src = self.image(key, cover)
+        # Reframe on a phrase boundary rather than blurring each new shot.
+        p = min(1., max(0., (t - a) / max(.1, b - a)))
+        closer = i > 0 and cuts[i-1][2] == key and (i < 2 or cuts[i-2][2] != key)
+        z = (1.105 if closer else 1.) + (.038 if cover else .046) * (p if i % 2 == 0 else 1 - p)
+        w, h = src.size
+        x = (w - w / z) * (.46 if i % 2 else .54)
+        y = (h - h / z) * .36
+        pic = src.resize(src.size, Image.BICUBIC, (x, y, x + w / z, y + h / z))
+        if cover:
+            layer = self.overlay
+            pic.paste(layer, (0, 0), layer)
+            return pic
+        im = self.base.copy()
+        im.paste(pic, (0, 442))
+        layer = shade(318)
+        im.paste(layer, (0, 1482 - layer.height), layer)
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((0, 436, round(W * t / cues[-1][1]), 441), fill=YELLOW)
+        text = cues[c][2]
+        emphasis = self.ep.get("emphasis", {}).get(text, "")
+        f = fitted(draw, text, 92, 892)
+        x = 512 - draw.textlength(text, font=f) / 2
+        before, mark, after = text.partition(emphasis) if emphasis else (text, "", "")
+        for part, color in ((before, WHITE), (mark, YELLOW), (after, WHITE)):
+            if part:
+                draw.text((round(x), 1400), part, font=f, fill=color, anchor="lm",
+                          stroke_width=6, stroke_fill="#101013")
+                x += draw.textlength(part, font=f)
+        return im
+
+
+def story_cuts(cues):
+    cuts = []
+    for n, (a, b, _, key) in enumerate(cues):
+        if not cuts or key != cuts[-1][2] or n == 1 or a - cuts[-1][0] >= 2.35:
+            cuts.append([a, b, key])
+        else:
+            cuts[-1][1] = b
+    return cuts
+
+
 def draw(screen, cues, cuts, t):
+    if isinstance(screen, StoryScreen):
+        return screen.frame(cues, cuts, t)
     i = max(k for k, s in enumerate(cuts) if s[0] <= t + 1e-6)
     a, b, image = cuts[i]
     pic = screen.moving(image, i, min(1, (t - a) / max(.1, b - a)))
@@ -318,8 +414,9 @@ def prepare():
     if not 25 <= total <= 75:
         raise RuntimeError(f"Narration is {total:.1f}s. Expected 25-75s.")
     cues = timeline(ep, starts, ends, total)
-    cuts = shots(cues)
-    screen = Screen(ep, root)
+    modern = ep.get("layout") == "story-v2"
+    cuts = story_cuts(cues) if modern else shots(cues)
+    screen = StoryScreen(ep, root) if modern else Screen(ep, root)
     for a, b, text, image in cues:
         print(f"{a:6.2f} {b - a:5.2f}s  {image}  {text}")
     video = OUT / "shorts.mp4"
