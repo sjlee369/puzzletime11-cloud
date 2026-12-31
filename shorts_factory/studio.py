@@ -375,7 +375,127 @@ def story_cuts(cues):
     return cuts
 
 
+def speech_timeline(ep, audio, rate, total):
+    """Fit all caption boundaries jointly to the dry voice, before the music mix."""
+    rows = [(text, read or text, key, n == 0) for seg in ep["segments"]
+            for n, (text, read, key) in enumerate(seg["cues"])]
+    hop = rate // 100
+    samples = audio[:len(audio) // hop * hop].reshape(-1, hop)
+    rms = np.sqrt(np.mean(samples ** 2, axis=1))
+    level = np.percentile(rms, 92) if rms.size else 0
+    if level < 1e-5:
+        raise ValueError("Missing narration")
+    active = rms > level * .09
+    # Ignore isolated clicks, keep short consonants and close gaps inside syllables.
+    active = np.convolve(active.astype(int), np.ones(5), "same") >= 2
+    voiced = np.flatnonzero(active)
+    if len(voiced) < len(rows) * 8:
+        raise ValueError("Insufficient speech for caption alignment")
+    first, last = int(voiced[0]), int(voiced[-1]) + 1
+    clock = np.zeros(len(rms) + 1)
+    clock[first:last] = 1
+    pause = np.zeros_like(clock)
+    for a, b in zip(voiced, voiced[1:]):
+        gap = b - a - 1
+        if gap >= 4:
+            pause[b] = gap
+            clock[a + 1:b] = min(1., 6 / gap)
+    clock = np.r_[0., np.cumsum(clock[:-1])]
+    # Allow a continuous phrase to cross a caption boundary without inserting silence.
+    candidates = np.unique(np.r_[first, voiced[::3], np.flatnonzero(pause), last])
+    weights = np.array([max(1, sum(c.isalnum() for c in said)) + .65
+                        for _, said, _, _ in rows])
+    expected = clock[last] * weights / weights.sum()
+    centers = np.cumsum(expected)
+    times = clock[candidates]
+    min_ticks = 81
+    parents = []
+    prev = np.array([0])
+    costs = np.array([0.])
+    for i, duration in enumerate(expected):
+        end = i == len(rows) - 1
+        possible = np.flatnonzero(abs(times - centers[i]) < 230)
+        if end:
+            possible = np.array([len(candidates) - 1])
+        t = candidates[possible]
+        elapsed = times[possible, None] - times[prev]
+        err = (elapsed - duration) / max(15., duration * .205)
+        loss = costs + err ** 2
+        wall = t[:, None] - candidates[prev]
+        loss[(wall < min_ticks) | (elapsed < duration * .48) | (elapsed > duration * 1.85)] = np.inf
+        pick = np.argmin(loss, axis=1)
+        costs = loss[np.arange(len(possible)), pick]
+        if not end:
+            phrase = rows[i + 1][3] or rows[i][1].endswith((".", "?", "!"))
+            # A long pause is stronger evidence at a sentence boundary. Use its far end.
+            bonus = np.clip(pause[t] / (48 if phrase else 17), 0, 1)
+            costs += ((times[possible] - centers[i]) / 108) ** 2
+            costs -= (6.2 if phrase else 2.7) * bonus
+            costs += np.minimum(rms[np.minimum(t, len(rms)-1)] / level, 1.) * .36
+        good = np.flatnonzero(np.isfinite(costs))
+        if not len(good):
+            raise ValueError(f"Check narration length and caption {i + 1} before sending")
+        parents.append((possible[good], pick[good]))
+        prev, costs = possible[good], costs[good]
+    idx, points = 0, []
+    for choices, back in reversed(parents):
+        points.append(int(candidates[choices[idx]]))
+        idx = back[idx]
+    points.reverse()
+    pts = [0.] + [round(p * FPS / 100) / FPS for p in points[:-1]] + [total]
+    aligned = sum(pause[p] >= 4 for p in points[:-1])
+    print(f"Caption timing: {aligned}/{len(rows)-1} at speech onsets, rest estimated within phrases.")
+    return [(pts[i], pts[i + 1], row[0], row[2]) for i, row in enumerate(rows)]
+
+
+class StillScreen(Screen):
+    """One static landscape photograph between the black title and caption bands."""
+
+    def make_base(self, ep):
+        im = super().make_base(ep)
+        d = ImageDraw.Draw(im)
+        tag = hook_tag(ep)
+        width = round(d.textlength(tag, font=small(34)))
+        d.rounded_rectangle((380, 109, 428 + width, 173), radius=32, fill=YELLOW)
+        d.text((404, 141), tag, font=small(34), anchor="lm", fill="black")
+        return im
+
+    def frame(self, cues, t):
+        _, _, text, key = next(row for row in reversed(cues) if row[0] <= t + 1e-6)
+        im = self.base.copy()
+        im.paste(self.photo(key), (0, PANEL))
+        d = ImageDraw.Draw(im)
+        mark = self.ep.get("emphasis", {}).get(text)
+        before, accent, after = text.partition(mark) if mark else (text, "", "")
+        f = fitted(d, text, 94, 888)
+        x = 516 - d.textlength(text, font=f) / 2
+        for part, color in ((before, WHITE), (accent, YELLOW), (after, WHITE)):
+            if part:
+                d.text((round(x), 1360), part, font=f, fill=color, anchor="lm")
+                x += d.textlength(part, font=f)
+        return im
+
+
+def check_stills(root, cues):
+    keys = [key for _, _, key in shots(cues)]
+    if keys != [f"{i:02d}" for i in range(1, 13)]:
+        raise ValueError("Expected 12 sequential photographs without repeats")
+    signatures = []
+    for key in keys:
+        with Image.open(root / "images" / f"{key}.jpg") as image:
+            if image.size != (1536, 1024):
+                raise ValueError(f"Check landscape photo {key}: {image.size}")
+            gray = np.asarray(image.convert("L").resize((17, 16), Image.LANCZOS))
+            signature = gray[:, 1:] > gray[:, :-1]
+        for prev, other in signatures:
+            if np.count_nonzero(signature != other) <= 6:
+                raise ValueError(f"Check duplicate photos {prev}, {key}")
+        signatures.append((key, signature))
+
+
 def draw(screen, cues, cuts, t):
+    if isinstance(screen, StillScreen):
+        return screen.frame(cues, t)
     if isinstance(screen, StoryScreen):
         return screen.frame(cues, cuts, t)
     i = max(k for k, s in enumerate(cuts) if s[0] <= t + 1e-6)
@@ -409,14 +529,20 @@ def prepare():
         voice.write_bytes((root / "voice-fallback.wav").read_bytes())
         source = "bundled"
     audio, rate = read_wav(voice)
-    starts, ends = segment_bounds(audio, rate, ep)
     total = float(np.ceil((len(audio) / rate + .4) * FPS) / FPS)
     if not 25 <= total <= 75:
         raise RuntimeError(f"Narration is {total:.1f}s. Expected 25-75s.")
-    cues = timeline(ep, starts, ends, total)
-    modern = ep.get("layout") == "story-v2"
-    cuts = story_cuts(cues) if modern else shots(cues)
-    screen = StoryScreen(ep, root) if modern else Screen(ep, root)
+    if ep.get("layout") == "story-v3":
+        cues = speech_timeline(ep, audio, rate, total)
+        check_stills(root, cues)
+        cuts = shots(cues)
+        screen = StillScreen(ep, root)
+    else:
+        starts, ends = segment_bounds(audio, rate, ep)
+        cues = timeline(ep, starts, ends, total)
+        modern = ep.get("layout") == "story-v2"
+        cuts = story_cuts(cues) if modern else shots(cues)
+        screen = StoryScreen(ep, root) if modern else Screen(ep, root)
     for a, b, text, image in cues:
         print(f"{a:6.2f} {b - a:5.2f}s  {image}  {text}")
     video = OUT / "shorts.mp4"
